@@ -13,101 +13,43 @@
 
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, within } from '@/hermes/rest'
+import { useQuery } from '@tanstack/react-query'
 import { askMurmur } from '@/hermes/murmur'
 import { rpc } from '@/hermes/gateway'
 import { hermesOf, profileOf } from '@/hermes/instance'
-import { listProfiles } from '@/hermes/compat'
+import type { Look } from '@shared/messengers.ts'
+import { look, noted, statusOf, useStatus, type MessengerStatus } from './messengers'
 
 // ── Status ──────────────────────────────────────────────────────────────────
-
-type MatrixState = 'off' | 'starting' | 'connected' | 'problem'
 
 /** Who the agent is on Matrix, who it's for, and the chat it opened with them. */
 export type MatrixAccount = { userId: string; owner?: string; room?: string }
 
 /** `signedOut`: Matrix no longer accepts the agent's sign-in (its password changed, or it was signed out elsewhere). */
-export type MatrixStatus = { state: MatrixState; account?: MatrixAccount; problem?: string; signedOut?: boolean }
-
-type Platform = {
-  id: string
-  enabled: boolean
-  configured: boolean
-  gateway_running: boolean
-  state: string | null
-  error_code?: string | null
-  error_message?: string | null
-}
+export type MatrixStatus = MessengerStatus & { account?: MatrixAccount; signedOut?: boolean }
 
 const META_KEY = 'murmur-matrix'
-/** Hermes's messaging routes can take 15s or more to answer; past this, they're not going to. */
-const SLOW_MS = 45_000
-const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 export const matrixKey = (agentId: string) => ['matrix', agentId] as const
 
-export function statusFrom(p: Platform | undefined): MatrixStatus {
-  if (!p?.enabled || !p.configured) return { state: 'off' }
-  switch (p.state) {
-    case 'connected':
-      return { state: 'connected' }
-    case 'pending_restart':
-    case 'connecting':
-    case 'starting':
-    case 'retrying':
-    case null:
-    case undefined:
-      return { state: 'starting' }
-    case 'gateway_stopped':
-      return { state: 'problem', problem: 'Messaging is switched off in Hermes.' }
-    case 'unavailable':
-      return { state: 'problem', problem: 'Matrix can’t run on this Hermes.' }
-    default:
-      return /token|login|auth|forbidden/i.test(`${p.error_code ?? ''} ${p.error_message ?? ''}`)
-        ? { state: 'problem', problem: 'Signed out of Matrix.', signedOut: true }
-        : { state: 'problem', problem: 'Matrix isn’t answering right now.' }
-  }
-}
-
-async function storedAccount(agentId: string): Promise<MatrixAccount | undefined> {
-  try {
-    const profiles = await listProfiles<{
-      name: string
-      is_default: boolean
-      ui_meta?: Record<string, unknown> | null
-    }>({}, hermesOf(agentId))
-    const meta = profiles.find((p) => p.name === agentId)?.ui_meta?.[META_KEY] as Partial<MatrixAccount> | undefined
-    if (typeof meta?.userId === 'string' && meta.userId)
-      return { userId: meta.userId, owner: meta.owner || undefined, room: meta.room || undefined }
-  } catch {
-    // Nice to have: the status stands without it.
-  }
-  return undefined
+/** What Hermes finds there comes to, with what goes wrong on Matrix alone. */
+export function statusFrom(found: Look): MatrixStatus {
+  const status = statusOf(found, 'Matrix')
+  if (status.state !== 'problem' || found.state === 'gateway_stopped') return status
+  if (found.state === 'unavailable') return { ...status, problem: 'Matrix can’t run on this Hermes.' }
+  return /token|login|auth|forbidden/i.test(found.message ?? '') ? { ...status, problem: 'Signed out of Matrix.', signedOut: true } : status
 }
 
 async function readMatrix(agentId: string): Promise<MatrixStatus> {
-  const [{ platforms }, account] = await Promise.all([
-    api.get<{ platforms: Platform[] }>(`/api/messaging/platforms${q(agentId)}`, within(SLOW_MS)),
-    storedAccount(agentId),
-  ])
-  const status = statusFrom(platforms.find((x) => x.id === 'matrix'))
-  return status.state === 'off' ? status : { ...status, account }
+  const status = statusFrom(await look(agentId, 'matrix'))
+  if (status.state === 'off') return status
+  const { userId, owner, room } = await noted(agentId, META_KEY)
+  return { ...status, account: userId ? { userId, owner, room } : undefined }
 }
 
-/** Matrix status for one agent. Re-checks every few seconds while it settles. */
+/** Matrix status for one agent. */
 export function useMatrix(agentId: string) {
-  const qc = useQueryClient()
   const phase = useMatrixSetups((s) => s.byAgent[agentId]?.phase)
-  // A finished setup changes what Hermes reports.
-  useEffect(() => {
-    if (phase === 'invited' || phase === 'joined') void qc.invalidateQueries({ queryKey: matrixKey(agentId) })
-  }, [phase, agentId, qc])
-  return useQuery({
-    queryKey: matrixKey(agentId),
-    queryFn: () => readMatrix(agentId),
-    staleTime: 10_000,
-    refetchInterval: (query) => (query.state.data?.state === 'starting' ? 3_000 : false),
-  })
+  return useStatus(matrixKey(agentId), () => readMatrix(agentId), phase === 'invited' || phase === 'joined' ? phase : undefined)
 }
 
 // ── Talking to Murmur's server ──────────────────────────────────────────────

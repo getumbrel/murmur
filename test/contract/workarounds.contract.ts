@@ -8,6 +8,7 @@ import http from 'node:http'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createHermes } from '../../server/hermes.ts'
 import { KEPT_MS } from '../../server/proxy.ts'
+import { lookPath } from '../../shared/messengers.ts'
 import { olderThan } from '../../shared/native-app.ts'
 import { BOT_CHAT } from '@/state/agents'
 import { GATEWAY, HERMES, MODEL, MURMUR, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
@@ -188,6 +189,22 @@ describe('Any Hermes still', () => {
     expect(answer.statusCode, 'Hermes copes with this now, so the test needs something else that it fails on').toBe(500)
     expect(answer.headers.connection, fixed('After an error')).toBeUndefined()
     expect(ms, fixed('After an error')).toBeLessThan(1000)
+  })
+
+  it('goes through every add-on it could install to list how messengers are doing', async () => {
+    /** How long it takes at its quickest, which is the least chats wait. */
+    const ms = async (ask: () => Promise<unknown>) => {
+      const took: number[] = []
+      for (let i = 0; i < 6; i++) {
+        const asked = performance.now()
+        await ask()
+        took.push(performance.now() - asked)
+      }
+      return Math.min(...took)
+    }
+    const one = await ms(() => api.post(lookPath('telegram', agent)))
+    const all = await ms(() => api.get(`/api/messaging/platforms?${q(agent)}`))
+    expect(all / one, fixed('How a messenger is doing')).toBeGreaterThan(5)
   })
 
   it('keeps a quiet connection for longer than Murmur does', async () => {

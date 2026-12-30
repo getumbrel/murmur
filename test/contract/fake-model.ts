@@ -52,6 +52,7 @@
 // are called and how they answer. /mcp/cards has one tool that makes a card
 // for a reply, as a Hermes plugin's does (src/features/chat/plugin-card.ts).
 // /signin/mcp is the same, once it's been signed in to (fake-sign-in.ts).
+// /telegram is Telegram, to a bot that nobody writes to.
 // And a server that wants a key: everything under /keyed/ is the same, but
 // answers 401 without `Bearer ${MODEL_KEY}`; and one more that doesn't, under
 // /second/. A request is kept with the address it came to.
@@ -256,6 +257,15 @@ function cards(message: Rpc): unknown {
   return message.id === undefined ? null : { jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Method not found' } }
 }
 
+/** What Telegram tells a bot: who it is, and that there's nothing new, after waiting a while for some. */
+async function telegram(bot: string, method: string): Promise<unknown> {
+  if (method === 'getMe') return { id: Number(bot), is_bot: true, first_name: 'Contract', username: 'contract_bot' }
+  if (method === 'getUpdates') return sleep(2000).then(() => [])
+  if (method === 'getMyCommands') return []
+  if (method === 'getWebhookInfo') return { url: '', has_custom_certificate: false, pending_update_count: 0 }
+  return true
+}
+
 /** What an MCP server answers one message, or several at once. */
 function answerMcp(mcp: (message: Rpc) => unknown, method: string | undefined, body: unknown): Answer {
   if (method !== 'POST') return { status: 405, body: { error: 'Method not allowed' } }
@@ -297,6 +307,8 @@ export async function startFakeModel(port = 0, lines: ReadonlyMap<string, Line> 
         if (mcp !== cards && auth !== `Bearer ${UMBREL_KEY}`) return send(401, { error: 'Unauthorized' })
         return answer(answerMcp(mcp, req.method, body))
       }
+      const [, bot, method] = /^\/telegram\/bot(\d+):[^/]+\/(\w+)$/.exec(path) ?? []
+      if (bot && method) return send(200, { ok: true, result: await telegram(bot, method) })
       const signedIn = signIn(req.method ?? '', new URL(req.url ?? '/', `http://${req.headers.host}`), auth, raw)
       if (signedIn) return answer(signedIn)
       if (path === '/mcp/missing') return send(404, { error: 'Not Found' })

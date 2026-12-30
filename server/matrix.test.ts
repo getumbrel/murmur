@@ -105,10 +105,7 @@ function fakeWorld() {
         if (body.enabled) setTimeout(() => startHermes(), 5)
         return json(200, { ok: true, hot_served: true, live: { applied: true, state: hermes.matrix.state } })
       }
-      if (url.pathname === '/api/messaging/platforms') {
-        const on = hermes.matrix.enabled
-        return json(200, { platforms: [{ id: 'matrix', enabled: on, configured: on, gateway_running: true, state: hermes.matrix.state }] })
-      }
+      if (url.pathname === '/api/messaging/platforms/matrix/test' && method === 'POST') return json(200, { state: hermes.matrix.state })
       return json(404, { detail: 'Not Found' })
     }
 

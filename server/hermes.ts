@@ -21,6 +21,7 @@
 // Nothing here ever reaches the browser.
 
 import { createHash, randomBytes } from 'node:crypto'
+import { onlyLooks } from '../shared/messengers.ts'
 import { olderThan } from '../shared/native-app.ts'
 import { keyFor, type Sso, type Target } from './config.ts'
 import { dashboardOwner, localDashboard, type DashboardOwner } from './local-dashboard.ts'
@@ -124,8 +125,8 @@ export type Hermes = ReturnType<typeof createHermes>
  * Whether to ask once more. Hermes hangs up after an error without saying so, and whatever went down that connection
  * next gets no answer. Reading again does no harm, but anything else may have been done all the same.
  */
-const mayAskAgain = (error: unknown, { method = 'GET' }: RequestInit) =>
-  ['GET', 'HEAD'].includes(method) &&
+const mayAskAgain = (error: unknown, path: string, { method = 'GET' }: RequestInit) =>
+  (['GET', 'HEAD'].includes(method) || onlyLooks(path)) &&
   ['UND_ERR_SOCKET', 'ECONNRESET', 'EPIPE'].includes((error as { cause?: { code?: string } }).cause?.code ?? '')
 
 // Bound a whole audio response as it arrives, including a chunked reply.
@@ -181,7 +182,7 @@ export function createHermes(target: Target) {
       const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline
       const ask = () => fetch(endpoint(path), { redirect: 'manual', ...init, signal })
       res = await ask().catch((error) => {
-        if (mayAskAgain(error, init)) return ask()
+        if (mayAskAgain(error, path, init)) return ask()
         throw error
       })
     } catch (error) {

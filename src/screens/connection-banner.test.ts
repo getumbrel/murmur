@@ -28,7 +28,7 @@ const known: Record<string, unknown> = {
   '/learning/graph': { memory: [{ source: 'profile', body: 'Lives in Lisbon' }] },
   '/skills': [{ name: 'weekly-groceries', provenance: 'agent', enabled: true }],
   '/cron/jobs': [{ id: 'watering', name: 'Morning watering', prompt: 'Water the plants', enabled: true, created_at: '2026-01-01T00:00:00Z' }],
-  '/messaging/platforms': { platforms: [{ id: 'telegram', enabled: true, configured: true, state: 'connected' }] },
+  '/messaging/platforms/telegram/test': { ok: true, state: 'connected' },
   '/model/options': { providers: [{ slug: 'openai', name: 'OpenAI', models: ['gpt-5'], authenticated: true, is_current: true }] },
 }
 

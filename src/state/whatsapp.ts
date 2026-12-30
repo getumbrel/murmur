@@ -16,100 +16,66 @@
 // account's name or number where Murmur can read it, so the agent's ui_meta
 // does, under 'murmur-whatsapp'.
 
-import { useEffect } from 'react'
 import { create } from 'zustand'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { api, HermesError, on, within } from '@/hermes/rest'
 import { rpc } from '@/hermes/gateway'
 import { hermesOf } from '@/hermes/instance'
-import { listProfiles } from '@/hermes/compat'
+import { look, noted, SLOW_MS, statusOf, useStatus, type MessengerStatus } from './messengers'
 
 export type WhatsAppMode = 'self-chat' | 'bot'
 
 // ── Status ──────────────────────────────────────────────────────────────────
 
-type WhatsAppState = 'off' | 'starting' | 'connected' | 'problem'
-
 /** Who the agent is on WhatsApp, as Murmur saw it when it was linked. */
 export type WhatsAppAccount = { name?: string; phone?: string }
 
-export type WhatsAppStatus = { state: WhatsAppState; mode?: WhatsAppMode; account?: WhatsAppAccount; problem?: string }
-
-export type Platform = {
-  id: string
-  enabled: boolean
-  configured: boolean
-  state: string | null
-  whatsapp_setup?: { mode?: string } | null
-}
+/** `mode` as it was when Murmur linked it: `useWhatsAppMode` has it as it is. */
+export type WhatsAppStatus = MessengerStatus & { mode?: WhatsAppMode; account?: WhatsAppAccount }
 
 const META_KEY = 'murmur-whatsapp'
-/** Hermes's messaging routes can take 15s or more to answer; past this, they're not going to. */
-const SLOW_MS = 45_000
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 export const whatsappKey = (agentId: string) => ['whatsapp', agentId] as const
 
 const modeOf = (raw?: string | null): WhatsAppMode | undefined =>
   raw === 'bot' || raw === 'self-chat' ? raw : undefined
 
-/** Where WhatsApp stands, from Hermes's platform list. */
-export function statusFrom(p: Platform | undefined): WhatsAppStatus {
-  if (!p?.enabled || !p.configured) return { state: 'off' }
-  const mode = modeOf(p.whatsapp_setup?.mode)
-  switch (p.state) {
-    case 'connected':
-      return { state: 'connected', mode }
-    case 'pending_restart':
-    case 'connecting':
-    case 'starting':
-    case 'retrying':
-    case null:
-      return { state: 'starting', mode }
-    case 'gateway_stopped':
-      return { state: 'problem', mode, problem: 'Messaging is switched off in Hermes.' }
-    default:
-      return { state: 'problem', mode, problem: 'WhatsApp isn’t answering right now.' }
-  }
-}
-
-async function storedAccount(agentId: string): Promise<WhatsAppAccount | undefined> {
-  try {
-    const profiles = await listProfiles<{
-      name: string
-      is_default: boolean
-      ui_meta?: Record<string, unknown> | null
-    }>({}, hermesOf(agentId))
-    const meta = profiles.find((p) => p.name === agentId)?.ui_meta?.[META_KEY] as WhatsAppAccount | undefined
-    if (meta && (meta.name || meta.phone)) return { name: meta.name || undefined, phone: meta.phone || undefined }
-  } catch {
-    // Nice to have: the status stands without it.
-  }
-  return undefined
-}
-
 async function readWhatsApp(agentId: string): Promise<WhatsAppStatus> {
-  const [{ platforms }, account] = await Promise.all([
-    api.get<{ platforms: Platform[] }>(`/api/messaging/platforms${q(agentId)}`, within(SLOW_MS)),
-    storedAccount(agentId),
-  ])
-  const status = statusFrom(platforms.find((x) => x.id === 'whatsapp'))
-  return status.state === 'off' ? status : { ...status, account }
+  const status = statusOf(await look(agentId, 'whatsapp'), 'WhatsApp')
+  if (status.state === 'off') return status
+  const { name, phone, mode } = await noted(agentId, META_KEY)
+  return { ...status, mode: modeOf(mode), account: name || phone ? { name, phone } : undefined }
 }
 
-/** WhatsApp status for one agent. Re-checks every few seconds while it settles. */
+/** WhatsApp status for one agent. */
 export function useWhatsApp(agentId: string) {
-  const qc = useQueryClient()
-  const phase = useLinks((s) => s.byAgent[agentId]?.phase)
-  // A finished link changes what Hermes reports.
-  useEffect(() => {
-    if (phase === 'done') void qc.invalidateQueries({ queryKey: whatsappKey(agentId) })
-  }, [phase, agentId, qc])
-  return useQuery({
-    queryKey: whatsappKey(agentId),
-    queryFn: () => readWhatsApp(agentId),
-    staleTime: 10_000,
-    refetchInterval: (query) => (query.state.data?.state === 'starting' ? 3_000 : false),
+  const done = useLinks((s) => s.byAgent[agentId]?.phase === 'done')
+  return useStatus(whatsappKey(agentId), () => readWhatsApp(agentId), done)
+}
+
+/** Which of the two ways it's set up, as Hermes has it. Left unsaid, Hermes goes by your own number. */
+export async function readMode(agentId: string): Promise<WhatsAppMode> {
+  const { platforms } = await api.get<{ platforms: { id: string; whatsapp_setup?: { mode?: string } }[] }>(
+    `/api/messaging/platforms${q(agentId)}`,
+    within(SLOW_MS),
+  )
+  return modeOf(platforms.find((p) => p.id === 'whatsapp')?.whatsapp_setup?.mode) ?? 'self-chat'
+}
+
+/**
+ * Whether only you can reach the agent there, which WhatsApp's page says, so it has to be so now. Only Hermes's list
+ * of every messenger has it, and chats wait on that (@shared/messengers.ts): nothing but that page asks. What was
+ * noted stands in until it's in, and if nothing was, `asking`.
+ */
+export function useWhatsAppMode(agentId: string, status: WhatsAppStatus | undefined) {
+  const was = status?.mode
+  const { data, isLoading } = useQuery({
+    queryKey: [...whatsappKey(agentId), 'mode', was],
+    queryFn: () => readMode(agentId),
+    enabled: !!status && status.state !== 'off',
+    staleTime: 60_000,
   })
+  return { mode: data ?? was, asking: isLoading && !was }
 }
 
 // ── Linking ─────────────────────────────────────────────────────────────────

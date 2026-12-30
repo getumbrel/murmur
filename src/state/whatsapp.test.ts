@@ -1,33 +1,22 @@
 import { describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/hermes/rest', () => ({ api: {}, HermesError: class extends Error {}, within: () => ({}) }))
+const get = vi.fn()
+vi.mock('@/hermes/rest', () => ({ api: { get }, HermesError: class extends Error {}, within: () => ({}) }))
 vi.mock('@/hermes/gateway', () => ({ rpc: vi.fn() }))
 vi.mock('@/hermes/compat', () => ({ listProfiles: vi.fn() }))
 
-const { linkFrom, statusFrom, phoneLabel, chatLink, linkActive } = await import('./whatsapp')
+const { linkFrom, readMode, phoneLabel, chatLink, linkActive } = await import('./whatsapp')
 
-const platform = (over: Record<string, unknown> = {}) => ({
-  id: 'whatsapp',
-  enabled: true,
-  configured: true,
-  gateway_running: true,
-  state: 'connected',
-  ...over,
-})
+describe('who can reach the agent', () => {
+  const reads = async (mode?: string) => {
+    get.mockResolvedValue({ platforms: [{ id: 'telegram' }, { id: 'whatsapp', whatsapp_setup: { mode } }] })
+    return readMode('wren')
+  }
 
-describe('WhatsApp status', () => {
-  it('is off until it’s switched on and set up', () => {
-    expect(statusFrom(undefined)).toEqual({ state: 'off' })
-    expect(statusFrom(platform({ enabled: false }))).toEqual({ state: 'off' })
-    expect(statusFrom(platform({ configured: false, state: 'not_configured' }))).toEqual({ state: 'off' })
-  })
-
-  it('says how a linked agent is doing', () => {
-    const setup = { whatsapp_setup: { mode: 'bot' } }
-    expect(statusFrom(platform(setup))).toEqual({ state: 'connected', mode: 'bot' })
-    expect(statusFrom(platform({ ...setup, state: 'pending_restart' })).state).toBe('starting')
-    expect(statusFrom(platform({ ...setup, state: 'gateway_stopped' })).state).toBe('problem')
-    expect(statusFrom(platform({ ...setup, state: 'fatal' })).problem).toMatch(/answering/)
+  it('is anyone on a number of its own, and only you on yours, as Hermes has it unless told', async () => {
+    expect(await reads('bot')).toBe('bot')
+    expect(await reads('self-chat')).toBe('self-chat')
+    expect(await reads('')).toBe('self-chat')
   })
 })
 

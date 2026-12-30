@@ -45,9 +45,9 @@ function fakeHermes() {
       state.restarts.push(url.searchParams.get('profile') ?? '')
       return json(200, { ok: true, name: 'gateway-restart' })
     }
-    if (url.pathname === '/api/messaging/platforms') {
+    if (url.pathname === '/api/messaging/platforms/telegram/test' && method === 'POST') {
       const on = state.telegram.get(url.searchParams.get('profile') ?? 'default') ?? false
-      return json(200, { platforms: [{ id: 'telegram', enabled: on, configured: on, gateway_running: true, state: null }] })
+      return json(200, { ok: false, state: on ? 'pending_restart' : 'disabled' })
     }
     if (url.pathname === '/api/messaging/telegram/onboarding/start' && method === 'POST') {
       const id = `pair-${++state.next}`
@@ -337,7 +337,7 @@ describe('surviving restarts', () => {
   it('a forgotten code isn’t taken for a finished one before Hermes says whether Telegram was on', async () => {
     const store = open()
     const original = hermes.send
-    // Hermes is slow to list its platforms (15s and more is common).
+    // Hermes can be slow to say (15s and more, when it's busy).
     hermes.send = ((method: string, path: string, ...rest: unknown[]) =>
       path.startsWith('/api/messaging/platforms') ? new Promise(() => {}) : original(method, path, ...(rest as []))) as typeof original
     await store.start('main', 'atlas', 'Atlas')

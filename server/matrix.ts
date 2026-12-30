@@ -23,6 +23,7 @@
 
 import type http from 'node:http'
 import { createCipheriv, createHmac, hkdfSync, randomUUID } from 'node:crypto'
+import { lookPath, type Look } from '../shared/messengers.ts'
 import { hermesById, requestTarget } from './connection.ts'
 import type { Hermes } from './hermes.ts'
 import { readJson, reply } from './http.ts'
@@ -566,20 +567,16 @@ export function createMatrix(deps: Deps) {
   /** Wait for Hermes to be listening on Matrix. */
   async function comeUp(hermes: MatrixHermes, profile: string) {
     const until = Date.now() + connectMs
-    let last: { state?: string | null; error_message?: string | null } | undefined
+    let last: Look | undefined
     while (Date.now() < until) {
-      const res = await hermes
-        .send<{
-          platforms?: { id: string; state?: string | null; error_message?: string | null }[]
-        }>('GET', `/api/messaging/platforms${q(profile)}`, undefined, 30_000)
-        .catch(() => null)
-      last = res?.body?.platforms?.find((p) => p.id === 'matrix') ?? last
+      const res = await hermes.send<Look>('POST', lookPath('matrix', profile), undefined, 30_000).catch(() => null)
+      if (res?.body && ok(res.status)) last = res.body
       if (last?.state === 'connected') return
       if (last?.state === 'unavailable') throw new MatrixFail(COPY.cantRun, { status: 502 })
       await sleep(poll)
     }
     console.warn(
-      `Murmur: Hermes didn’t come up on Matrix for ${profile} (${last?.state ?? 'no answer'}: ${last?.error_message ?? ''}).`,
+      `Murmur: Hermes didn’t come up on Matrix for ${profile} (${last?.state ?? 'no answer'}: ${last?.message ?? ''}).`,
     )
     throw new MatrixFail(COPY.hermesCantReach, { status: 502 })
   }

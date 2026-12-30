@@ -12,98 +12,34 @@
 
 import { useEffect, useState } from 'react'
 import { create } from 'zustand'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, within } from '@/hermes/rest'
 import { askMurmur } from '@/hermes/murmur'
 import { rpc } from '@/hermes/gateway'
 import { agentIdOn, hermesOf, profileOf } from '@/hermes/instance'
 import { keptByAgent } from '@/hermes/kept'
-import { listProfiles } from '@/hermes/compat'
+import { look, noted, SLOW_MS, statusOf, useStatus, type MessengerStatus } from './messengers'
 
 // Each agent's bot @username, cached beside ui_meta (with its Hermes's own things).
 const kept = keptByAgent<string>('murmur:telegram')
 
 // ── Status ──────────────────────────────────────────────────────────────────
 
-type TelegramState =
-  /** Not set up. */
-  | 'off'
-  /** Saved; messaging is starting up or reconnecting. */
-  | 'starting'
-  | 'connected'
-  /** Set up, but not working. */
-  | 'problem'
-
-export type TelegramStatus = { state: TelegramState; username?: string; problem?: string }
-
-type Platform = {
-  id: string
-  enabled: boolean
-  configured: boolean
-  gateway_running: boolean
-  state: string | null
-  error_message?: string | null
-}
+export type TelegramStatus = MessengerStatus & { username?: string }
 
 const META_KEY = 'murmur-telegram'
-/** Hermes's messaging routes can take 15s or more to answer; past this, they're not going to. */
-const SLOW_MS = 45_000
 const q = (profile: string) => `?profile=${encodeURIComponent(profile)}`
 export const telegramKey = (agentId: string) => ['telegram', agentId] as const
 
-async function storedUsername(agentId: string) {
-  try {
-    const profiles = await listProfiles<{ name: string; is_default: boolean; ui_meta?: Record<string, unknown> | null }>(
-      {},
-      hermesOf(agentId),
-    )
-    const meta = profiles.find((p) => p.name === agentId)?.ui_meta?.[META_KEY] as { username?: unknown } | undefined
-    if (typeof meta?.username === 'string' && meta.username) return meta.username
-  } catch {
-    // Fall back to this browser's copy.
-  }
-  return kept.get(agentId)
-}
-
 async function readTelegram(agentId: string): Promise<TelegramStatus> {
-  const [{ platforms }, username] = await Promise.all([
-    api.get<{ platforms: Platform[] }>(`/api/messaging/platforms${q(agentId)}`, within(SLOW_MS)),
-    storedUsername(agentId),
-  ])
-  const p = platforms.find((x) => x.id === 'telegram')
-  if (!p?.enabled || !p.configured) return { state: 'off' }
-  const base = { username }
-  switch (p.state) {
-    case 'connected':
-      return { ...base, state: 'connected' }
-    case 'pending_restart':
-    case 'connecting':
-    case 'starting':
-    case 'retrying':
-    case null:
-    case undefined:
-      return { ...base, state: 'starting' }
-    case 'gateway_stopped':
-      return { ...base, state: 'problem', problem: 'Messaging is switched off in Hermes.' }
-    default:
-      return { ...base, state: 'problem', problem: 'Telegram isn’t answering right now.' }
-  }
+  const status = statusOf(await look(agentId, 'telegram'), 'Telegram')
+  if (status.state === 'off') return status
+  return { ...status, username: (await noted(agentId, META_KEY)).username ?? kept.get(agentId) }
 }
 
-/** Telegram status for one agent. Re-checks every few seconds while it settles. */
+/** Telegram status for one agent. */
 export function useTelegram(agentId: string) {
-  const qc = useQueryClient()
-  const phase = usePairings((s) => s.byAgent[agentId]?.phase)
-  // A finished pairing changes what Hermes reports.
-  useEffect(() => {
-    if (phase === 'connected') void qc.invalidateQueries({ queryKey: telegramKey(agentId) })
-  }, [phase, agentId, qc])
-  return useQuery({
-    queryKey: telegramKey(agentId),
-    queryFn: () => readTelegram(agentId),
-    staleTime: 10_000,
-    refetchInterval: (query) => (query.state.data?.state === 'starting' ? 3_000 : false),
-  })
+  const done = usePairings((s) => s.byAgent[agentId]?.phase === 'connected')
+  return useStatus(telegramKey(agentId), () => readTelegram(agentId), done)
 }
 
 // ── Pairing ─────────────────────────────────────────────────────────────────

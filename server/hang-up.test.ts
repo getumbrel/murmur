@@ -6,6 +6,7 @@ import http from 'node:http'
 import type net from 'node:net'
 import { setTimeout as pause } from 'node:timers/promises'
 import { afterEach, describe, expect, it } from 'vitest'
+import { lookPath } from '../shared/messengers.ts'
 import { createHermes } from './hermes.ts'
 import { createProxy } from './proxy.ts'
 
@@ -68,6 +69,10 @@ describe('after an error from Hermes', () => {
     }
     expect(await next(() => hermes.read('/api/next'))).toMatchObject({ version: '1.1.1' })
     expect(done).toEqual(['GET /api/next', 'GET /api/next'])
+    // How a messenger is doing is asked with a POST, but all that does is look.
+    const look = lookPath('telegram', 'default')
+    expect(await next(() => hermes.send('POST', look))).toMatchObject({ status: 200 })
+    expect(done).toEqual([`POST ${look}`, `POST ${look}`])
     expect(await next(() => hermes.write('PUT', '/api/next', {}))).toBe(false)
     expect(done).toEqual(['PUT /api/next'])
   })

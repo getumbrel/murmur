@@ -10,9 +10,12 @@ import { addApp, connectApp, connectOnUmbrel, removeServer, tokenError, useConne
 import { CATALOG } from '@/state/apps-catalog'
 import { importAgent } from '@/state/backups'
 import { chatUsageOf, slicesOf, summarizeWeek } from '@/state/insights'
+import { look, statusOf } from '@/state/messengers'
+import { disconnectTelegram } from '@/state/telegram'
 import { ensureAgentTimezone, readTimezone } from '@/state/timezone'
 import { hideDesktopToolsets } from '@/state/toolsets'
-import { disconnectWhatsApp, statusFrom, type Platform } from '@/state/whatsapp'
+import { disconnectWhatsApp, readMode } from '@/state/whatsapp'
+import { isSetUp, type Messenger } from '../../shared/messengers.ts'
 import { HIDDEN_TOOLSETS } from '../../shared/toolsets.ts'
 import { agentName, api, connect, MODEL, newChat, q, removeAgent, turn, type Socket } from './client'
 
@@ -165,22 +168,32 @@ describe('an app connected with a token', () => {
 })
 
 describe('messaging', () => {
-  it('lists Telegram and WhatsApp with their state', async () => {
-    const { platforms } = await api.get(`/api/messaging/platforms?${p}`)
-    for (const id of ['telegram', 'whatsapp']) {
-      expect(platforms.find((x: { id: string }) => x.id === id), id).toMatchObject({ enabled: false, configured: false, state: expect.any(String) })
-    }
+  const doing = async (on: Messenger) => statusOf(await look(agent, on), on)
+
+  it('says how an agent is doing in each messenger, asked about it alone', async () => {
+    for (const on of ['telegram', 'whatsapp', 'matrix'] as const) expect(await doing(on), on).toEqual({ state: 'off' })
+    await expect(look('nobody-by-this-name', 'telegram')).rejects.toMatchObject({ status: 404 })
   })
 
-  it('knows WhatsApp is set up on an agent that isn’t the main one', async () => {
-    const whatsapp = async () => (await api.get<{ platforms: Platform[] }>(`/api/messaging/platforms?${p}`)).platforms.find((x) => x.id === 'whatsapp')
-    expect(statusFrom(await whatsapp())).toEqual({ state: 'off' })
+  it('knows a bot is saved, then connected, then gone', async () => {
+    const base_url = MODEL.forHermes.replace(/\/v1$/, '/telegram/bot')
+    await api.put(`/api/config?${p}`, { config: { platforms: { telegram: { extra: { base_url, base_file_url: base_url } } } }, profile: agent })
+    // What Hermes saves once someone has tapped Start in Telegram.
+    const env = { TELEGRAM_BOT_TOKEN: `4242424242:${'contract'.repeat(4)}bot`, TELEGRAM_ALLOWED_USERS: '1' }
+    await api.put(`/api/messaging/platforms/telegram?${p}`, { enabled: true, env, profile: agent })
+    expect(isSetUp(await look(agent, 'telegram'))).toBe(true)
+    await expect.poll(() => doing('telegram'), { timeout: 60_000, interval: 500 }).toEqual({ state: 'connected' })
+    await disconnectTelegram(agent)
+    expect(await doing('telegram')).toEqual({ state: 'off' })
+  })
+
+  it('knows WhatsApp is set up on an agent that isn’t the main one, and who can reach it', async () => {
     // What linking a phone saves (linking one takes a phone).
-    await api.put(`/api/messaging/platforms/whatsapp?${p}`, { enabled: true, env: { WHATSAPP_ENABLED: 'true', WHATSAPP_MODE: 'self-chat' }, profile: agent })
-    expect(await whatsapp()).toMatchObject({ enabled: true, configured: true })
-    expect(statusFrom(await whatsapp()).mode).toBe('self-chat')
+    await api.put(`/api/messaging/platforms/whatsapp?${p}`, { enabled: true, env: { WHATSAPP_ENABLED: 'true', WHATSAPP_MODE: 'bot' }, profile: agent })
+    expect(isSetUp(await look(agent, 'whatsapp'))).toBe(true)
+    expect(await readMode(agent)).toBe('bot')
     await disconnectWhatsApp(agent)
-    expect(statusFrom(await whatsapp())).toEqual({ state: 'off' })
+    expect(await doing('whatsapp')).toEqual({ state: 'off' })
   })
 
   it('lists who may message the agent', async () => {

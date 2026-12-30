@@ -1,32 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { looksLikeAddress, matrixLink, normalizeAddress, statusFrom } from './matrix'
 
-const platform = (state: string | null, extra: Record<string, unknown> = {}) => ({
-  id: 'matrix',
-  enabled: true,
-  configured: true,
-  gateway_running: true,
-  state,
-  ...extra,
-})
-
 describe('Matrix status', () => {
   it('says where it stands in words', () => {
-    expect(statusFrom(undefined)).toEqual({ state: 'off' })
-    expect(statusFrom({ ...platform('disabled'), enabled: false })).toEqual({ state: 'off' })
-    expect(statusFrom(platform('connected'))).toEqual({ state: 'connected' })
-    expect(statusFrom(platform('retrying'))).toEqual({ state: 'starting' })
-    expect(statusFrom(platform(null))).toEqual({ state: 'starting' })
-    expect(statusFrom(platform('unavailable')).problem).toBe('Matrix can’t run on this Hermes.')
-    expect(statusFrom(platform('gateway_stopped')).problem).toBe('Messaging is switched off in Hermes.')
+    expect(statusFrom({ state: 'disabled' })).toEqual({ state: 'off' })
+    expect(statusFrom({ state: 'connected' })).toEqual({ state: 'connected' })
+    expect(statusFrom({ state: 'retrying' })).toEqual({ state: 'starting' })
+    expect(statusFrom({ state: 'unavailable' }).problem).toBe('Matrix can’t run on this Hermes.')
+    expect(statusFrom({ state: 'gateway_stopped' }).problem).toBe('Messaging is switched off in Hermes.')
   })
 
   it('tells being signed out from Matrix not answering', () => {
-    expect(statusFrom(platform('fatal', { error_code: 'M_UNKNOWN_TOKEN', error_message: 'Invalid access token' }))).toMatchObject({
-      state: 'problem',
-      signedOut: true,
-    })
-    expect(statusFrom(platform('fatal', { error_message: 'Cannot connect to host' }))).toEqual({
+    expect(statusFrom({ state: 'fatal', message: 'Invalid access token' })).toMatchObject({ state: 'problem', signedOut: true })
+    expect(statusFrom({ state: 'fatal', message: 'Cannot connect to host' })).toEqual({
       state: 'problem',
       problem: 'Matrix isn’t answering right now.',
     })

@@ -72,7 +72,8 @@ or **A spare number** (`bot`: anyone can write; new people wait for your OK, §3
 | Follow it | `GET …/onboarding/{id}`: `installing` → `starting` → `waiting` (QR) → `connected` (scanned) / `expired` / `error` |
 | Save it, turn WhatsApp on | `POST …/onboarding/{id}/apply?profile=`; Murmur restarts messaging itself if Hermes's restart didn't start (`POST /api/gateway/restart`) |
 | Stop the bridge | `DELETE …/onboarding/{id}` (also on sheet close and `pagehide`) |
-| Status | `GET /api/messaging/platforms` |
+| Status | `POST /api/messaging/platforms/whatsapp/test?profile=` → `{state, message}`: all it does is look, and it's the quick way to ([workarounds](workarounds.md#in-murmur)) |
+| Which mode it's in | `GET /api/messaging/platforms`, on WhatsApp's own page alone. Chats wait on it |
 | Disconnect | `PUT /api/messaging/platforms/whatsapp {enabled:false, clear_env:[…]}` |
 | The linked name and number | RPC `profiles.configure {ui_meta:{'murmur-whatsapp':{name, phone, mode}}}` (Hermes doesn't keep them where Murmur can read) |
 
@@ -451,7 +452,7 @@ encrypted. Three things Hermes doesn't do by itself, which is why Murmur's serve
 | The owner exists? | `GET /profile/<owner>` (a `404` goes back to the form; anything else carries on) |
 | The chat | `POST /createRoom {preset: trusted_private_chat, is_direct, m.room.encryption}`, no invite yet |
 | Save to Hermes | `PUT /api/env` (`MATRIX_E2EE_MODE`, `MATRIX_HOME_ROOM`, the output file), then `PUT /api/messaging/platforms/matrix {env: {HOMESERVER, ACCESS_TOKEN, USER_ID, DEVICE_ID, ALLOWED_USERS: owner}, enabled: true}`; a restart only if `hot_served` is false |
-| Wait for it | `GET /api/messaging/platforms` until `connected`, then `/keys/query` until the device carries the account's self-signing signature |
+| Wait for it | `POST /api/messaging/platforms/matrix/test` until `connected`, then `/keys/query` until the device carries the account's self-signing signature |
 | Invite the owner | `PUT /rooms/<id>/state/m.room.member/<owner> {membership: invite, is_direct: true}` (plain `/invite` if a server refuses), plus `m.direct` |
 | Who it is | RPC `profiles.configure {ui_meta: {'murmur-matrix': {userId, owner, room}}}` (Hermes's REST profile list leaves ui_meta out; the socket's has it) |
 | Joined? | `GET /rooms/<id>/state/m.room.member/<owner>` with the agent's sign-in, held in memory until they join |

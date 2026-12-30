@@ -16,6 +16,7 @@ import {
   startLink,
   useLinks,
   useWhatsApp,
+  useWhatsAppMode,
   whatsappKey,
   type Link,
   type LinkPhase,
@@ -52,6 +53,7 @@ const ease = [0.16, 1, 0.3, 1] as const
 export function WhatsAppView({ agent, onClose }: Props) {
   const status = useWhatsApp(agent.id)
   const link = useLinks((s) => s.byAgent[agent.id])
+  const { mode, asking } = useWhatsAppMode(agent.id, link ? undefined : status.data)
 
   const view: View = link
     ? link.phase === 'done' || link.phase === 'saving'
@@ -59,9 +61,11 @@ export function WhatsAppView({ agent, onClose }: Props) {
       : link.phase === 'failed'
         ? 'error'
         : 'linking'
-    : atRest(status.data)
+    : asking
+      ? 'checking'
+      : atRest(status.data)
 
-  const { account, mode } = status.data ?? {}
+  const { account } = status.data ?? {}
   const who = phoneLabel(account?.phone) ?? account?.name
 
   return (
@@ -89,7 +93,7 @@ export function WhatsAppView({ agent, onClose }: Props) {
           note={
             mode === 'bot'
               ? `${agent.name} answers its own number. Your WhatsApp chats show up here too.`
-              : `${agent.name} answers in your Message yourself chat. Only you can reach it there.`
+              : mode && `${agent.name} answers in your Message yourself chat. Only you can reach it there.`
           }
           people={mode !== 'self-chat' && <People agent={agent} platform="whatsapp" className="mt-8" />}
           goodbye={`${agent.name} will stop answering there. To unlink it fully, remove it under Linked devices in WhatsApp.`}

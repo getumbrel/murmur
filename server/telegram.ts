@@ -19,6 +19,7 @@
 import type http from 'node:http'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { isSetUp, lookPath, type Look } from '../shared/messengers.ts'
 import { writeAtomicSync } from './atomic-file.ts'
 import { dataDir } from './config.ts'
 import { hermesById, requestTarget } from './connection.ts'
@@ -314,15 +315,8 @@ export function createPairings(deps: Deps) {
   /** Whether Telegram is saved and on for this agent (`unknown` when Hermes didn't say). Hermes can take 15s or more to answer. */
   async function landed<U = false>(hermes: TelegramHermes, profile: string, unknown: U = false as U): Promise<boolean | U> {
     try {
-      const res = await hermes.send<{ platforms?: { id: string; enabled?: boolean; configured?: boolean }[] }>(
-        'GET',
-        `/api/messaging/platforms?profile=${encodeURIComponent(profile)}`,
-        undefined,
-        45_000,
-      )
-      if (res.status < 200 || res.status >= 300) return unknown
-      const telegram = res.body?.platforms?.find((x) => x.id === 'telegram')
-      return Boolean(telegram?.enabled && telegram.configured)
+      const { status, body } = await hermes.send<Look>('POST', lookPath('telegram', profile), undefined, 45_000)
+      return status >= 200 && status < 300 && body ? isSetUp(body) : unknown
     } catch {
       return unknown
     }

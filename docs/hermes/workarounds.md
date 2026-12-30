@@ -102,7 +102,8 @@ Once Hermes drops a stop with its thread, or clears it for that one too (`run_bo
 | **A routine's results** | Can't bring them to the chat it was set up in | Murmur shows them there: `shared/routines.ts` | `_local_delivery_notice` is gone (`cron/job_args.py`) |
 | **Turning someone down** | Can let someone message an agent, but not say no to one | Hidden until it runs out, in an hour: `src/state/access.ts` | `/api/pairing` has a way to |
 | **Unlinking WhatsApp** | Has no way to | Turned off, and still listed on the phone until it's removed there: `disconnectWhatsApp` in `src/state/whatsapp.ts` | `/api/messaging/whatsapp` has one |
-| **An agent's name in other apps** | Says it on Telegram, WhatsApp or Matrix only while it's set up | Kept with the agent: `src/state/telegram.ts`, `whatsapp.ts` and `matrix.ts` | `/api/messaging/platforms` says it |
+| **An agent's name in other apps** | Says it on Telegram, WhatsApp or Matrix only while it's set up | Kept with the agent: `noted` in `src/state/messengers.ts` | `/api/messaging/platforms` says it |
+| **How a messenger is doing** | Says it in a list of them all, and goes through every add-on it could install each time. Chats stand still meanwhile ([#161369](https://github.com/NousResearch/hermes-agent/issues/161369)) | Asked about each alone, as the Test button in its dashboard does: `shared/messengers.ts`. The list is only for WhatsApp's own page, since nothing else says who can reach the agent there | Test |
 | **A model on a busy machine** | Plans for all the memory there is, except in Umbrel's image | Offers only the models that fit even so: `narrows` in `src/state/local-tiers.ts` | With `local-memory` |
 
 "Test" on its own is in `test/contract/workarounds.contract.ts`, "Test in `agents`" in `agents.contract.ts`, and so on.

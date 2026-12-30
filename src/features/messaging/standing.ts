@@ -2,12 +2,13 @@ import { useAccess } from '@/state/access'
 import { usePairing, useTelegram } from '@/state/telegram'
 import { linkActive, phoneLabel, useLinks, useWhatsApp } from '@/state/whatsapp'
 import { useMatrix, useMatrixSetups } from '@/state/matrix'
+import type { Messenger } from '@shared/messengers.ts'
 
 // Where texting an agent stands in each app Messaging holds, for its tile on
 // the agent's page and its rows inside: on or off, a setup on its way, or
 // someone waiting to be let in.
 
-export type Messenger = 'telegram' | 'whatsapp' | 'matrix'
+export type { Messenger }
 export const MESSENGERS: Messenger[] = ['telegram', 'whatsapp', 'matrix']
 export const MESSENGER_NAMES: Record<Messenger, string> = {
   telegram: 'Telegram',
