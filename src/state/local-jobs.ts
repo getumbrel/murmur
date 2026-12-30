@@ -8,6 +8,8 @@ export type Status = {
   runtime_installed: boolean
   active_model_id: string | null
   models: { id: string; size_bytes: number }[]
+  /** The folder they're in. */
+  models_dir?: string
   /** What's in memory now ("loaded", "loading"…), by id. */
   loaded_models?: Record<string, string>
   /** The engine it runs models with ("metal", "vulkan", "cpu"…), once installed. */

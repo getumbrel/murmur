@@ -1,17 +1,21 @@
 // Models (src/state/models.ts, readiness.ts, use-models.ts): finding and
 // connecting a model server the way onboarding does, switching models, and
 // the readiness check. The fake model stands in for Ollama or LM Studio.
+// And the ones on Hermes's own machine (local-runtime.ts), as they're removed.
 
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import { QueryClient } from '@tanstack/react-query'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { at } from '@/hermes/at'
 import { setThinkingDefault } from '@/hermes/compat'
 import { startGateway, stopGateway } from '@/hermes/gateway'
+import { downloadedOn, removeDownloaded } from '@/state/local-runtime'
 import { isUmbrelImage } from '@/state/umbrel-context'
 import { connectServer, disconnect, findServer, readModels, setMainModel, updateServer, type Service } from '@/state/models'
 import { thinkingQuery } from '@/state/thinking'
 import { MODEL_KEY, MODELS } from './fake-model'
-import { GATEWAY, MODEL, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, HERMES, MODEL, UMBREL_IMAGE, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
 
 let socket: Socket
 const forHermes = MODEL.forHermes
@@ -231,5 +235,31 @@ describe('models on this machine', () => {
 
   it('says whether it starts them at the memory free now, as only Umbrel’s image does', async () => {
     expect(await isUmbrelImage(at(null))).toBe(UMBREL_IMAGE)
+  })
+
+  describe('one that’s removed', () => {
+    const model = 'Murmur-4B-Q4_K_M'
+    const extra = `${model}.mmproj-F16.gguf`
+    const inHermes = (...args: string[]) => promisify(execFile)('docker', ['exec', '-u', 'hermes', HERMES.container, ...args])
+    const files = async () => (await inHermes('find', '/opt/data/models', '-type', 'f', '-printf', '%f\n')).stdout.split('\n').filter(Boolean)
+
+    // What Hermes has once it's downloaded one from Hugging Face, but for what's in the files.
+    beforeEach(() => inHermes('sh', '-c', `
+      mkdir -p /opt/data/models/assets /opt/data/runtimes/llamacpp
+      truncate -s 3M /opt/data/models/${model}.gguf
+      truncate -s 1M /opt/data/models/assets/${extra}
+      echo '{"${model}": {"mmproj": "${extra}"}}' > /opt/data/runtimes/llamacpp/sideload_assets.json`))
+
+    it('is counted, and goes, with what came with it', async () => {
+      expect(await downloadedOn(null)).toEqual([{ id: model, bytes: 4 << 20 }])
+      expect(await removeDownloaded(null, [model])).toBe(4 << 20)
+      expect(await files()).toEqual([])
+    })
+
+    it('leaves that behind, except on Umbrel’s Hermes', async () => {
+      await api.delete(`/api/local-models/models/${model}`)
+      if (UMBREL_IMAGE) expect(await files()).toEqual([])
+      else expect(await files(), fixed('What came with a model')).toEqual([extra])
+    })
   })
 })

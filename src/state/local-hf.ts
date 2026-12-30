@@ -5,8 +5,8 @@
 // and prices it with the same math as the picks in local-tiers.ts. No
 // fetching here; local-runtime.ts asks.
 //
-// Hermes's download-browsed takes the model's own files only, so a model
-// added this way is text only, like the small picks.
+// Hermes downloads a repo's vision add-on or draft head along with the model,
+// since 1.0.8 (local-extras.ts).
 
 import type { DeviceModel, Fit, HFDetails } from './local-jobs'
 import {
@@ -194,10 +194,13 @@ export function pickFile(groups: FileGroup[], ref: ModelRef, hw: Hardware): Choi
   return least(tight.length ? tight : pool)
 }
 
+/** A name without the quant it ends in: "Qwen3.5-4B-Q4_K_M" → "Qwen3.5-4B". */
+export const unquanted = (name: string) => name.replace(new RegExp(`[-_.](?:${QUANT.source})$`, 'i'), '')
+
 /** "unsloth/Qwen3.5-0.8B-GGUF" → "Qwen3.5 0.8B"; a quant in the name goes too. */
 export function prettyName(repo: string) {
   const full = repo.split('/').at(-1)!
-  const name = full.replace(/[-_.]gguf$/i, '').replace(new RegExp(`[-_.](?:${QUANT.source})$`, 'i'), '')
+  const name = unquanted(full.replace(/[-_.]gguf$/i, ''))
   return name.replace(/[-_]+/g, ' ').trim() || full
 }
 

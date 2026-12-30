@@ -39,6 +39,7 @@ Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens w
 | `local-window` | Chats going at once share one model's room, one that outgrows it can't recover, and the ones set aside fill the memory | Hermes gives each the whole of it, reads llama.cpp's "exceeds the available context size", and sizes its cache on Linux too. Related: [#108596](https://github.com/NousResearch/hermes-agent/issues/108596) |
 | `local-reuse` | A model on the machine reads a chat again from the start after a pause, for minutes | Hermes keeps what a model has read when it unloads it (`hermes_cli/local_runtime/supervisor.py`), and knows before it loads one whether it sees pictures (`capabilities.py`) |
 | `local-load` (after `local-reuse`) | A model that just fits a graphics card fails to load, over and over | Hermes keeps the vision part off a card that's full, and stops at a load that ran out of memory |
+| `local-delete` (after `local-reuse`) | A model deleted from the machine leaves what came with it there, often about 1 GB, and what it had read of your chats | With [What came with a model](#in-murmur). Its part for what a model had read goes with `local-reuse` |
 | `intel-graphics` | On Intel graphics, a model answers with nonsense past a few thousand words | Hermes or llama.cpp keeps each job there under 20 seconds |
 | `cuda-12` | GTX 16 and RTX 20 cards aren't used | Hermes picks a CUDA build the card's driver can load. (When it moves llama.cpp, the patch needs that build's digests) |
 | `better-engine` | A machine that fell back to a slower engine stays on it | `update_available` counts a better build (`hermes_cli/web_routers/local_models.py`) |
@@ -46,11 +47,12 @@ Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens w
 | `card-values` | Once an agent has paid with a saved card, the card's month, year and name are blanked out of all it reads and says until Hermes restarts: "Dinner is at 12:30" is kept as "Dinner is at «redacted-vault-secret»:30" | Test in `vault` ([#120655](https://github.com/NousResearch/hermes-agent/issues/120655), with fixes waiting in [#162904](https://github.com/NousResearch/hermes-agent/pull/162904) and [#171268](https://github.com/NousResearch/hermes-agent/pull/171268)). Ours does a little more than those, so before it goes, "keeps a filled card’s number and code from the agent" has to pass without it |
 | `any-site-cards` (after `card-values`) | A saved card works on one website only, the exact one it was saved for ([murmur#99](https://github.com/getumbrel/murmur/issues/99)) | Hermes can keep a card for any site, as [#146282](https://github.com/NousResearch/hermes-agent/pull/146282) proposes. It names it `origin_match`, so Murmur has to learn that name (`src/state/vault.ts`), and cards kept with ours have to be moved over |
 
-And three that aren't patches of their own:
+And four that aren't patches of their own:
 
 | | Without it | Fixed when |
 |---|---|---|
 | `umbrel-browser-cont-init.sh` | An agent's browser won't open again once the app has restarted | [#147739](https://github.com/NousResearch/hermes-agent/issues/147739), if its fix also clears a lock left by another container |
+| `umbrel-local-models-cont-init.sh` | What was left by the models deleted before there was a `local-delete` stays there | With `local-delete` |
 | `murmur-screen`, `driving.py` | Websites hear that a program is driving the browser even while you are, and Google turns your sign-in down | [#137774](https://github.com/NousResearch/hermes-agent/issues/137774) |
 | `webapp-page`, two parts | Hermes's Webapp says every browser is on a remote display, and to update with a command | Its notes say, at "Drop it once" |
 
@@ -105,6 +107,7 @@ Once Hermes drops a stop with its thread, or clears it for that one too (`run_bo
 | **An agent's name in other apps** | Says it on Telegram, WhatsApp or Matrix only while it's set up | Kept with the agent: `noted` in `src/state/messengers.ts` | `/api/messaging/platforms` says it |
 | **How a messenger is doing** | Says it in a list of them all, and goes through every add-on it could install each time. Chats stand still meanwhile ([#161369](https://github.com/NousResearch/hermes-agent/issues/161369)) | Asked about each alone, as the Test button in its dashboard does: `shared/messengers.ts`. The list is only for WhatsApp's own page, since nothing else says who can reach the agent there | Test |
 | **A model on a busy machine** | Plans for all the memory there is, except in Umbrel's image | Offers only the models that fit even so: `narrows` in `src/state/local-tiers.ts` | With `local-memory` |
+| **What came with a model** | Leaves it on the machine when the model is deleted, often about 1 GB: what a model from outside its catalog sees pictures through, or is quicker with | Counted with the model, and removed with it: `src/state/local-extras.ts` | Test in `models`: [#180186](https://github.com/NousResearch/hermes-agent/issues/180186) |
 
 "Test" on its own is in `test/contract/workarounds.contract.ts`, "Test in `agents`" in `agents.contract.ts`, and so on.
 

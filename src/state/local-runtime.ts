@@ -31,6 +31,7 @@ import {
   type HardwareRow,
 } from './local-jobs'
 import { PICKS, readsSlowly, stagedId, type ModelPick } from './local-tiers'
+import { bytesOf, extrasIn, extrasOf, removeExtras } from './local-extras'
 import { hfModel, lookupError, parseModelRef, pickFile, type FileGroup, type HFModel } from './local-hf'
 import { moveOff } from './models'
 import { isUmbrelImage } from './umbrel-context'
@@ -369,13 +370,20 @@ export function useFindModel(hermes: string | null) {
 
 export type Downloaded = { id: string; bytes: number }
 
-/** The models on a Hermes's machine, with their size on disk. */
+/** The models on a Hermes's machine, with their size on disk: what came with one is part of it. */
+export async function downloadedOn(hermes: string | null): Promise<Downloaded[]> {
+  const h = at(hermes)
+  const { models, models_dir } = await h.get<Status>(`${M}/status`)
+  const extras = await extrasIn(h, models_dir)
+  const here = models.map((m) => m.id)
+  return models.map((m) => ({ id: m.id, bytes: m.size_bytes + bytesOf(extrasOf(m.id, here, extras)) }))
+}
+
 export function useDownloaded(hermes: string | null) {
   return useQuery({
     queryKey: [...localRuntimeKey(hermes), 'downloaded'],
     staleTime: 30_000,
-    queryFn: async (): Promise<Downloaded[]> =>
-      (await at(hermes).get<Status>(`${M}/status`)).models.map((m) => ({ id: m.id, bytes: m.size_bytes })),
+    queryFn: () => downloadedOn(hermes),
   })
 }
 
@@ -385,7 +393,7 @@ export const LOCAL_PROVIDER = /^llama[.-]?cpp$/i
 /**
  * Deletes downloaded models. Every agent thinking with one moves off it first
  * (models.ts `moveOff`), then each is let go from memory and its files are
- * deleted. Returns the bytes freed.
+ * deleted, with what came with it. Returns the bytes freed.
  */
 export async function removeDownloaded(hermes: string | null, ids: string[]) {
   const h = at(hermes)
@@ -395,6 +403,8 @@ export async function removeDownloaded(hermes: string | null, ids: string[]) {
     (p) => LOCAL_PROVIDER.test(String(p.provider ?? '')) && gone.has(String(p.model ?? '')),
   )
   for (const p of using) await moveOff(hermes, gone, p.is_default ? undefined : p.name)
+  const extras = await extrasIn(h, status.models_dir)
+  const staying = status.models.map((m) => m.id).filter((id) => !gone.has(id))
   let freed = 0
   for (const id of ids) {
     // Not in memory, or the server's off: nothing to let go of.
@@ -406,6 +416,7 @@ export async function removeDownloaded(hermes: string | null, ids: string[]) {
       if (!(e instanceof HermesError && e.status === 404)) throw e
     }
     freed += status.models.find((m) => m.id === id)?.size_bytes ?? 0
+    freed += await removeExtras(h, extrasOf(id, staying, extras))
   }
   return freed
 }
