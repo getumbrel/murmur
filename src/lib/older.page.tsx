@@ -14,9 +14,13 @@ const NESTED = [
 ]
 
 createRoot(document.getElementById('root')!).render(
-  NESTED.map(([around, inside]) => (
-    <p key={around} className={around}>
-      <i className={inside}>Murmur</i>
-    </p>
-  )),
+  <>
+    {NESTED.map(([around, inside]) => (
+      <p key={around} className={around}>
+        <i className={inside}>Murmur</i>
+      </p>
+    ))}
+    <button>Start chatting</button>
+    <button>Not now</button>
+  </>,
 )

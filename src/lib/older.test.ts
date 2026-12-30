@@ -15,6 +15,7 @@ async function older() {
   vi.stubGlobal('URL', class extends URL {})
   vi.stubGlobal('AbortSignal', class extends AbortSignal {})
   vi.stubGlobal('CSS', { supports: () => true })
+  vi.stubGlobal('document', { createElement: () => ({ focus: (options: FocusOptions) => ({ ...options }) }) })
   Object.assign(URL, { canParse: undefined })
   Object.assign(AbortSignal, { any: undefined })
   await import('./older')
@@ -101,16 +102,45 @@ describe('in an older Chrome', () => {
     expect(await unread()).toBe(0)
     expect(await looks()).toEqual(today)
   })
+
+  inBrowser('a button given the focus quietly has no ring until the focus moves on', async () => {
+    const start = page.getByRole('button', { name: 'Start chatting' })
+    const quietly = () => start.evaluate((button) => button.focus({ focusVisible: false }))
+    const ring = () => page.evaluate(() => `${document.activeElement!.textContent}: ${getComputedStyle(document.activeElement!).outlineStyle}`)
+    const rings = async () => {
+      await page.goto('https://murmur.test')
+      return [
+        await quietly().then(ring),
+        // The window is left: the button stays the one with the focus, for when it's back.
+        await start.dispatchEvent('blur').then(ring),
+        await page.keyboard.press('Tab').then(ring),
+        await page.keyboard.press('Shift+Tab').then(ring),
+        // It's there by keyboard now, and stays that way.
+        await quietly().then(ring),
+      ]
+    }
+    const today = await rings()
+    expect(today).toEqual(['Start chatting: none', 'Start chatting: none', 'Not now: solid', 'Start chatting: solid', 'Start chatting: solid'])
+    await page.addInitScript(() => {
+      const { focus } = HTMLElement.prototype
+      HTMLElement.prototype.focus = function () {
+        focus.call(this)
+      }
+    })
+    expect(await rings()).toEqual(today)
+  })
 })
 
 const sources = globSync('{src,shared}/**/*.{ts,tsx,css}').filter((file) => !/\.(test|page)\.tsx?$/.test(file))
 
 // Murmur is made and tried in the newest browsers, and TypeScript allows all they have. So a function that came after the
 // oldest ones (`build.target` in vite.config.ts) is noticed by nobody, until someone who has one opens Murmur and it throws.
+// An option that came after them doesn't even do that: they skip it, and do something else than they were asked to.
 // (What JavaScript itself has is settled by `lib` in tsconfig.app.json. What some browser of today still lacks is noticed
 // as soon as Murmur is tried in that one.)
 it('calls nothing its oldest browsers lack, unless it’s filled in or asked about first', () => {
-  const filled = [...readFileSync('src/lib/older.ts', 'utf8').matchAll(/^(\S+) \?\?=/gm)].map((m) => m[1])
+  // (Whether a browser reads an option says if it knows it.)
+  const filled = [...readFileSync('src/lib/older.ts', 'utf8').matchAll(/^(\S+) \?\?=|\bget (\w+)\(\)/gm)].map((m) => m[1] ?? m[2])
   const asked = [
     'Highlight',
     'ClipboardItem',
@@ -120,7 +150,7 @@ it('calls nothing its oldest browsers lack, unless it’s filled in or asked abo
     '.startViewTransition',
   ]
   // They all have these. In some they do a little less, which Murmur never sees.
-  const alike = ['AbortSignal.timeout', '.enumerateDevices']
+  const alike = ['AbortSignal.timeout', '.enumerateDevices', 'keepalive', 'latencyHint']
   const fine = new Set([...filled, ...asked, ...alike])
 
   const oldest = (config.build!.target as string[]).map((one) => /^(\D+)(.+)$/.exec(one)!.slice(1))
@@ -149,12 +179,21 @@ it('calls nothing its oldest browsers lack, unless it’s filled in or asked abo
     calls.set(call, [...(calls.get(call) ?? []), on.startsWith('api') ? lacking.get(key)! : ''])
   }
 
+  /** What can be asked of a call that some of them skip. */
+  const options = [...lacking].flatMap(([key, since]) => {
+    const [, call, option] = /\.(\w+)\.options_(?:parameter\.)?(\w+?)(?:_parameter|_option)?$/.exec(key) ?? []
+    return since && option && !fine.has(option) ? [{ call, option, since }] : []
+  })
+
   const missing = sources.flatMap((file) =>
-    [...readFileSync(file, 'utf8').matchAll(/(\w*)(\.?)\b(\w+)\(/g)].flatMap(([, on, dot, name]) => {
+    [...readFileSync(file, 'utf8').matchAll(/(\w*)(\.?)\b(\w+)\((?=((?:[^()]|\([^()]*\))*))/g)].flatMap(([, on, dot, name, given]) => {
       const call = [on + dot + name, dot + name].find((call) => calls.has(call))
-      return call && !fine.has(call) && calls.get(call)!.every(Boolean)
-        ? `${call} in ${file} (since ${calls.get(call)![0]})`
-        : []
+      const lacks = call && !fine.has(call) && calls.get(call)!.every(Boolean)
+      const skipped = options.filter((one) => one.call === name && new RegExp(`\\b${one.option}\\s*[:,}]`).test(given))
+      return [
+        ...(lacks ? [`${call} in ${file} (since ${calls.get(call)![0]})`] : []),
+        ...skipped.map(({ option, since }) => `${option} for ${name} in ${file} (since ${since})`),
+      ]
     }),
   )
   expect(missing).toEqual([])

@@ -41,4 +41,30 @@ if (!CSS.supports('color', 'rgb(from red r g b)')) {
   }
 }
 
+// Chrome before 145 and Safari before 18.4 skip `focusVisible: false`. So a button that's given the focus as its page opens,
+// for whoever goes on by keyboard, had a ring around it before anyone had pressed a key. There it goes without one until
+// the focus moves on, as in newer ones.
+let heard = false
+document.createElement('i').focus({
+  get focusVisible() {
+    return (heard = true)
+  },
+})
+if (!heard) {
+  const { focus } = HTMLElement.prototype
+  HTMLElement.prototype.focus = function (options) {
+    const before = document.activeElement
+    focus.call(this, options)
+    if (options?.focusVisible !== false || document.activeElement === before) return
+    this.style.outline = 'none'
+    const moved = () => {
+      // (Only the window was left, and the focus is here when it's back.)
+      if (document.activeElement === this) return
+      this.style.outline = ''
+      this.removeEventListener('blur', moved)
+    }
+    this.addEventListener('blur', moved)
+  }
+}
+
 export {}
