@@ -25,9 +25,9 @@ export function homeAt(url: string, lines: Map<string, Line>, ready = async () =
   return {
     /** Where a browser on this machine opens it. */
     url,
-    /** What the agent answers to these words, a word at a time. Anything else gets “pong” (test/contract/fake-model.ts has more). */
-    answers(ask: string, text: string, title = ask) {
-      lines.set(ask, { text, title, delayMs: 40 })
+    /** What the agent answers to these words, a word at a time, having called these tools. Anything else gets “pong” (test/contract/fake-model.ts has more). */
+    answers(ask: string, text: string, title = ask, calls?: Line['calls']) {
+      lines.set(ask, { text, title, delayMs: 40, calls })
     },
     /** Has a chat that's already there: what was asked, and what came back. */
     async chat(ask: string, text: string, title = ask) {

@@ -352,6 +352,11 @@ describe('what goes along with a message', () => {
     expect(text).toContain('Your routine “Watch for AIS replies” couldn’t run today at 9:30 AM:\nCouldn’t run: Timed out')
   })
 
+  it('says which of the agent’s suggestions you set up since', () => {
+    const text = along({ found: [{ routine: 'Bin day', when: 'today at 3:12 PM', text: '', setUp: true }, finding] })
+    expect(text).toMatch(/\n\nThe person set up the routine you suggested, “Bin day”, today at 3:12 PM, .+ don’t schedule it again\.\n\nYour routine “Watch/)
+  })
+
   it('is what routines reported, and once, how they report here', () => {
     const text = along({ found: [finding], note: true })
     expect(text).toMatch(/^--- From Murmur ---\n/)

@@ -143,6 +143,7 @@ import {
   BOT_CHAT,
   MAIN_CHAT,
   readable,
+  sourceLabel,
   speakerOf,
   useAgentChats,
   useAgentGone,
@@ -553,6 +554,11 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
   const stored = id ? (listed.data?.find((c) => c.id === id) ?? shelved?.find((c) => c.id === id)) : undefined
   const act = useChatActions(agentId)
   const [renaming, setRenaming] = useState<AgentChat | null>(null)
+  // A routine the agent suggested, whose card ran out, can still be set up here, once Hermes has said which cards are
+  // still open. (Not in a chat from another app, Telegram say: it asks there.)
+  const reached = useRef<string>(undefined)
+  if (chat?.runtimeId) reached.current = id
+  const offers = !!id && reached.current === id && runOfChat === null && !!listed.data && !sourceLabel(stored?.source ?? '')
 
   // The project it's in, if any: the chat wears its name and colour, and leads to its page.
   const { project: entering, gone: noProject } = useProject(isDraft ? projectId : undefined)
@@ -1162,6 +1168,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
             agent={speaker}
             onOlder={id && chat?.older ? () => loadOlder(id) : undefined}
             waiting={!connected}
+            offers={offers}
             onWaiting={id && !inCall ? onWaiting : undefined}
             sendNow={connected}
             lead={

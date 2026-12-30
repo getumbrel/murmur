@@ -152,22 +152,27 @@ export function useChatFindings(agentId: string | undefined, chatId: string | un
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [done, mine])
 
-  // Your next message takes along what they've reported since your last one.
+  // Your next message takes along what they've reported since your last one, and which of the agent's suggestions you
+  // set up once Hermes had stopped asking: it tells the agent that nothing was saved.
   const zone = useAgentTimezone(agentId).data || undefined
-  const latest = useRef(findings)
-  latest.current = findings
+  const latest = useRef({ findings, setUp: [] as Routine[] })
+  latest.current = { findings, setUp: mine.filter((r) => r.late) }
   useEffect(() => {
     if (!chatId) return
-    hearReports(chatId, (since) =>
-      latest.current
+    const when = (at: number) => relativeDate(at, { withTime: true, zone })
+    hearReports(chatId, (since) => [
+      ...latest.current.setUp
+        .filter((r) => r.createdAt > since)
+        .map((r) => ({ routine: r.name, when: when(r.createdAt), text: '', setUp: true })),
+      ...latest.current.findings
         .filter((f) => f.at > since)
         .map((f) => ({
           routine: f.routine,
-          when: relativeDate(f.at, { withTime: true, zone }),
+          when: when(f.at),
           text: f.failed ? couldntRun(f.text, f.failed) : f.text,
           failed: Boolean(f.failed),
         })),
-    )
+    ])
     return () => hearReports(chatId)
   }, [chatId, zone])
 

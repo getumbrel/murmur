@@ -156,3 +156,57 @@ inBrowser.for([['show', 2], ['hide', 0]] as const)('goes by that for thinking th
   await expect.poll(thoughts).toBe(count)
   expect(await seen()).toBe(shows === 'show')
 })
+
+inBrowser('has a routine its card ran out on still there to set up, until you say something else', async () => {
+  const suggested = { action: 'create', name: 'Water the plants', prompt: 'Remind them to water the plants.', schedule: '0 8 * * *' }
+  await page.route('**/hermes/api/sessions/lapsed-*/messages*', (route) =>
+    route.fulfill({
+      json: {
+        messages: [
+          { id: 1, role: 'user', content: 'My plants keep dying', timestamp: 1 },
+          { id: 2, role: 'assistant', content: '', timestamp: 2, tool_calls: [{ id: 'c1', function: { name: 'cronjob_manage', arguments: JSON.stringify(suggested) } }] },
+          { id: 3, role: 'tool', tool_call_id: 'c1', tool_name: 'cronjob_manage', content: '{"success":true,"proposed":true,"name":"Water the plants","message":"Asked."}', timestamp: 3 },
+          { id: 4, role: 'assistant', content: 'I could remind you every morning.', timestamp: 4 },
+        ],
+      },
+    }),
+  )
+  await page.route('**/hermes/api/sessions?*', (route) => route.fulfill({ json: { sessions: [] } }))
+  await page.route('**/hermes/api/config?*', (route) => route.fulfill({ json: { timezone: 'UTC' } }))
+  let made: Record<string, unknown> | undefined
+  const jobOf = (id: string, given: Record<string, unknown>) => ({ ...given, id, schedule: { kind: 'cron', expr: given.schedule }, created_at: new Date().toISOString() })
+  // (One it suggested as well, that had its yes in time.)
+  const inTime = jobOf('r0', { ...suggested, name: 'Feed the cat', deliver: 'inbox' })
+  await page.route('**/hermes/api/cron/jobs?*', (route) => {
+    if (route.request().method() !== 'POST') return route.fulfill({ json: made ? [inTime, jobOf('r1', made)] : [inTime] })
+    made = route.request().postDataJSON() as Record<string, unknown>
+    return route.fulfill({ json: jobOf('r1', made) })
+  })
+  let noted: object = { 'murmur-routines': { r0: { chat: 'lapsed-2' } } }
+  let sent = ''
+  Object.assign(answers, {
+    'prompt.submit': ({ text }: { text: string }) => ((sent = text), { status: 'streaming' }),
+    'session.list': () => ({ sessions: [] }),
+    'profiles.list': () => ({ profiles: [{ name: 'default', is_default: true, ui_meta: noted }] }),
+    'profiles.configure': ({ ui_meta }: { ui_meta: object }) => ((noted = ui_meta), { applied: { ui_meta: true } }),
+  })
+  const offer = page.getByRole('group', { name: 'Water the plants' })
+
+  // Something else instead: it's in the past.
+  await page.goto('https://murmur.test/chat/default/lapsed-1')
+  await offer.getByText('Every day at 8:00 AM').waitFor()
+  await type('Never mind, I’ll get a cactus')
+  await expect.poll(() => offer.count()).toBe(0)
+
+  await page.goto('https://murmur.test/chat/default/lapsed-2')
+  await offer.getByRole('button', { name: 'Set it up' }).click()
+  await page.getByText('Every day at 8:00 AM · Reports here').waitFor()
+  await expect.poll(() => offer.count()).toBe(0)
+  const { action: _, ...asked } = suggested
+  expect(made).toEqual({ ...asked, deliver: 'local', enabled_toolsets: ['web', 'search', 'vision', 'session_search', 'no_mcp'] })
+  expect(noted).toMatchObject({ 'murmur-routines': { r1: { chat: 'lapsed-2', late: true } } })
+  // (Hermes has told the agent that nothing came of it.)
+  await type('Thanks!')
+  await expect.poll(() => sent).toMatch(/^Thanks![^]*The person set up the routine you suggested, “Water the plants”, today at /)
+  expect(sent).not.toContain('Feed the cat')
+})

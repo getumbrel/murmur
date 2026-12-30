@@ -113,8 +113,9 @@ const thoughtFor = (body: Body) => (body.tools?.length ? newestAsk(body).match(/
 /** What it writes beside a tool it calls, if the newest message has it write something. */
 const asideFor = (body: Body) => newestAsk(body).match(/\[\[aside:\s*([\s\S]*?)\]\]/)?.[1].trim()
 
-/** What it answers to these exact words, for pictures and recordings, where a directive would show (dev/devices/home.ts). */
-export type Line = { text: string; title?: string; delayMs?: number }
+type Call = { name: string; args: unknown }
+/** What it answers to these exact words, once it has called these tools: for pictures and recordings, where a directive would show (dev/devices/home.ts). */
+export type Line = { text: string; title?: string; delayMs?: number; calls?: Call[] }
 
 /** What to answer, from the newest message Hermes sent. Exported for the suite's own unit test. */
 function decide(body: Body, lines: ReadonlyMap<string, Line>): Reply {
@@ -133,12 +134,12 @@ function decide(body: Body, lines: ReadonlyMap<string, Line>): Reply {
 
   // Several tools in a row: the next one for each result Hermes has sent back this turn.
   const userAt = messages.map((m) => m.role).lastIndexOf('user')
-  const steps = textOf(messages[userAt]?.content).match(/\[\[tools:\s*([A-Za-z0-9+/=]+)\s*\]\]/)
+  const asked = textOf(messages[userAt]?.content)
+  const steps = asked.match(/\[\[tools:\s*([A-Za-z0-9+/=]+)\s*\]\]/)
+  const calls = steps ? (JSON.parse(Buffer.from(steps[1], 'base64').toString()) as Call[]) : (lineIn(asked)?.calls ?? [])
+  const call = calls[messages.slice(userAt + 1).filter((m) => m.role === 'tool').length]
+  if (call) return { kind: 'tool', name: call.name, args: JSON.stringify(call.args) }
   if (steps) {
-    const calls = JSON.parse(Buffer.from(steps[1], 'base64').toString()) as { name: string; args: unknown }[]
-    const done = messages.slice(userAt + 1).filter((m) => m.role === 'tool').length
-    if (done < calls.length) return { kind: 'tool', name: calls[done].name, args: JSON.stringify(calls[done].args) }
-    const asked = textOf(messages[userAt]?.content)
     const delayMs = Number(asked.match(/\[\[slow:\s*(\d+)\s*\]\]/)?.[1] ?? 0) || undefined
     return { kind: 'text', text: asked.match(/\[\[say:\s*([\s\S]*?)\]\]/)?.[1].trim() ?? '[[tools done]]', delayMs }
   }

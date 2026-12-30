@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { approvalText } from './approval-text.ts'
 import { liveAsk, pageAsk } from './live.ts'
 import { askText } from './notes.ts'
-import { changedSchedule, isOffer, keeping, keptOf, readRoutineApproval, routineAskLine } from './routine-approval.ts'
+import { changedSchedule, isOffer, keeping, keptOf, readRoutineApproval, readSuggestion, routineAskLine } from './routine-approval.ts'
 
 const NOW = Date.UTC(2026, 11, 25, 12)
 const read = (command: string, description: string, jobs?: unknown) => readRoutineApproval({ command, description, jobs }, NOW)
@@ -132,6 +132,45 @@ describe('a routine to change', () => {
   it('isn’t cut in two by a request with Hermes’s own marks in it', () => {
     expect(read('<cronjob_manage> (change "Tea")', 'Change "Tea": prompt: a -> b -> c')).toMatchObject({ changes: [{ field: 'prompt', was: '', now: 'a -> b -> c' }] })
     expect(read('<cronjob_manage> (change "Tea")', 'Change "Tea": something new')).toMatchObject({ changes: [{ field: '', now: 'something new' }] })
+  })
+})
+
+describe('a routine only suggested, from the step that did', () => {
+  const at = Date.UTC(2026, 11, 30, 12)
+  const suggested = (given: object) => readSuggestion({ action: 'create', name: 'Trash', prompt: 'Remind them.', schedule: '0 8 * * *', ...given }, 'Trash', at)
+
+  it('is all that setting it up takes', () => {
+    // (As Hermes saves it with the chat.)
+    expect(readSuggestion('{"action":"create","name":" trash","prompt":"Remind them. ","schedule":"2026-12-30T19:00:00"}', 'Trash', at)).toEqual({
+      name: 'Trash', prompt: 'Remind them.', schedule: { kind: 'once', run_at: '2026-12-30T19:00' }, first: '2026-12-30T19:00', tools: [],
+      toolsets: ['web', 'search', 'vision', 'session_search', 'no_mcp'],
+    })
+    expect(suggested({ repeat: 3, deliver: 'origin', timezone: 'Europe/Lisbon', catch_up: false })).toMatchObject({
+      schedule: { kind: 'cron', expr: '0 8 * * *' }, times: 3, zone: 'Europe/Lisbon', catchUp: false,
+    })
+  })
+
+  it.each([
+    ['in 20m', { kind: 'once', run_at: '2026-12-30T12:20:00.000Z' }],
+    ['2026-12-30 19:00', { kind: 'once', run_at: '2026-12-30T19:00' }],
+    ['2026-12-30T19:00:00+0100', { kind: 'once', run_at: '2026-12-30T18:00:00.000Z' }],
+    ['2026-13-40T19:00', undefined],
+    ['every 2 hours', { kind: 'interval', minutes: 120 }],
+    ['30m', { kind: 'interval', minutes: 30 }],
+    ['weekdays at 9am', { kind: 'cron', expr: '0 9 * * 1-5' }],
+    ['tomorrow', undefined],
+  ])('runs “%s” when Hermes would', (schedule, when) => {
+    expect(suggested({ schedule })?.schedule).toEqual(when)
+  })
+
+  it('can’t do more than look things up, and one that asks for anything else is left to the agent', () => {
+    expect(suggested({ enabled_toolsets: ['web'] })?.toolsets).toEqual(['web', 'no_mcp'])
+    expect(suggested({ enabled_toolsets: [] })?.toolsets).toEqual([])
+    for (const more of [{ enabled_toolsets: ['web', 'terminal'] }, { script: 'backup.sh' }, { skills: ['mail'] }, { workdir: '/opt' }, { deliver: 'origin,telegram' }, { failure_deliver: 'telegram' }, { repeat: 'a few' }, { prompt: null }]) {
+      expect(suggested(more)).toBeUndefined()
+    }
+    // (Some agents fill in everything.)
+    expect(suggested({ script: '', skills: [], model: null, no_agent: false, failure_deliver: 'local', repeat: 'forever' })).toBeDefined()
   })
 })
 

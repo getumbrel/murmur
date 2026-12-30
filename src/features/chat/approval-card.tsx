@@ -14,6 +14,7 @@ import { CardFace } from '@/features/vault/card-face'
 import { SiteAddress, SiteIcon } from '@/features/vault/site-icon'
 import { isOffer, keptOf, type RoutineApproval } from '@shared/routine-approval.ts'
 import { placeOf, type FileChange, type WriteApproval } from '@shared/write-approval.ts'
+import type { Suggesting } from '@/state/suggestions'
 import { RoutinePreview, SetUp } from './routine-ask'
 import type { ApprovalChoice, CardPayment, ChatItem } from './types'
 import { Swap, arrive } from './collapse'
@@ -60,14 +61,17 @@ export const ApprovalCard = memo(function ApprovalCard({
   seed,
   onApprove,
   onStopAsking,
-  suggested,
+  suggested = [],
+  offers,
 }: {
   item: Item
   hue: number
   seed?: string
   onApprove: OnApprove
-  /** It's for routines the agent only suggested: once they're set up, their cards take this one's place. */
-  suggested?: boolean
+  /** It's for routines the agent only suggested, by these steps: once they're set up, their cards take this one's place. */
+  suggested?: Suggesting[]
+  /** One it ran out on can still be set up. */
+  offers?: boolean
   /** Where the chat can stop asking altogether, the card's "…" offers it. */
   onStopAsking?: (requestId: string, key?: string) => void
 }) {
@@ -79,7 +83,7 @@ export const ApprovalCard = memo(function ApprovalCard({
       {pending ? (
         <Card key={item.ask?.key} item={item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} />
       ) : (
-        <Settled item={item} seed={suggested || isOffer(item.routine) ? seed : undefined}>
+        <Settled item={item} seed={suggested.length || isOffer(item.routine) ? seed : undefined} suggested={suggested} offers={offers}>
           <Receipt item={item} fresh={watched.current} />
         </Settled>
       )}
@@ -219,12 +223,13 @@ const CODE = 'font-mono text-footnote leading-5 tracking-normal wrap-anywhere te
 const routineYes = (asked: RoutineApproval, picked: number) =>
   asked.kind === 'change' ? 'Change it' : asked.routines.length === 1 ? 'Set it up' : picked === 2 && asked.routines.length === 2 ? 'Set up both' : picked ? `Set up ${picked}` : 'Set up'
 
-/** What a card leaves behind: routines you said yes to are there themselves, and everything else has its receipt. */
-function Settled({ item, seed, children }: { item: Item; seed?: string; children: ReactNode }) {
-  const kept = item.status === 'approved' ? keptOf(item.routine, item.kept) : []
+/** What a card leaves behind: routines you said yes to are there themselves, one it ran out on can still be set up, and everything else has its receipt. */
+function Settled({ item, seed, suggested, offers, children }: { item: Item; seed?: string; suggested: Suggesting[]; offers?: boolean; children: ReactNode }) {
+  const late = item.status === 'expired' && suggested.length > 0
+  const kept = late || item.status === 'approved' ? keptOf(item.routine, item.kept) : []
   if (!seed || !kept.length) return children
   return (
-    <SetUp agentId={seed} names={kept.map((r) => r.name)} settled={item.settled}>
+    <SetUp agentId={seed} names={kept.map((r) => r.name)} steps={late ? suggested : undefined} open={late && offers} settled={item.settled}>
       {children}
     </SetUp>
   )
@@ -233,7 +238,7 @@ function Settled({ item, seed, children }: { item: Item; seed?: string; children
 function Receipt({ item, fresh }: { item: Item; fresh: boolean }) {
   const allowed = item.status === 'approved'
   const label =
-    item.status === 'expired'
+    item.status === 'expired' && !item.routine
       ? 'Request timed out'
       : item.email
         ? EMAIL_RECEIPT[allowed ? 'approved' : 'denied']

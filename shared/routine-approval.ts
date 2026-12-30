@@ -40,6 +40,20 @@ export type RoutineApproval =
   | { kind: 'new'; routines: AskedRoutine[]; pick: boolean; offered?: true }
   | { kind: 'change'; name: string; changes: RoutineChange[]; /** Its next run then. */ next?: string }
 
+/**
+ * A routine an agent suggested, as it asked for it: all that setting it up takes. It reports here. Hermes waits five
+ * minutes for an answer to its card and then lets go of what it was for, so this is how a yes after that can still be one.
+ */
+export type Suggestion = Omit<AskedRoutine, 'sendsTo'> & {
+  schedule: AskedSchedule
+  /** Hermes's sets of tools it gets, none of which does more than look things up. Empty for no tools at all. */
+  toolsets: string[]
+  /** The timezone its times are in, when it isn't the agent's. */
+  zone?: string
+  /** Whether a run it missed is made up for, when the agent said. */
+  catchUp?: boolean
+}
+
 // The stand-in Hermes puts where a command goes. A terminal could never run it.
 const ASKED = /^<cronjob_manage> \((schedule|change) "([\s\S]*)"\)$/
 /** Why Hermes asks, when it's its own idea. Otherwise it quotes what you said. */
@@ -211,6 +225,86 @@ function readChanges(text: string, now: number): { changes: RoutineChange[]; nex
 /** Hermes's reading of a schedule in a change: a cron line, "every 30m", or "once, Sat Dec 26 08:00 UTC". */
 export function changedSchedule(text: string, now = Date.now()): AskedSchedule | undefined {
   return readWhen(text, now).schedule
+}
+
+/** What Hermes gives a routine that only messages you, when the agent doesn't say what it needs. */
+const LOOKING = ['web', 'search', 'vision', 'session_search', 'no_mcp']
+/** Hermes's words for keeping what a routine finds here. */
+const HERE = new Set(['', 'origin', 'local', 'inbox'])
+/** What an agent that fills in everything a call takes puts where it asks for nothing. */
+const ASKS_NOTHING = new Set<unknown>([undefined, null, '', false, 0, 'inherit'])
+
+/**
+ * The routine a call to Hermes's scheduler only suggested, from what the call was given, `at` the time it was made.
+ * Hermes answers it with the `name` (`proposedRoutine`). Undefined when it asked for more than Murmur can set up as is.
+ */
+export function readSuggestion(given: unknown, name: string, at: number): Suggestion | undefined {
+  const { action: _, name: __, prompt, schedule: when, deliver, failure_deliver, repeat, timezone, enabled_toolsets, catch_up, ...more } = argsOf(given)
+  if (typeof prompt !== 'string' || typeof when !== 'string') return undefined
+  const schedule = askedSchedule(when.trim(), at)
+  const times = timesOf(repeat)
+  const named = Array.isArray(enabled_toolsets) ? enabled_toolsets.map(String) : undefined
+  const asksMore = Object.values(more).some((value) => !ASKS_NOTHING.has(value) && !(Array.isArray(value) && !value.length))
+  const leaves = [deliver, failure_deliver].flat().join().split(',').some((to) => !HERE.has(to.trim().toLowerCase()))
+  if (!schedule || times === null || asksMore || leaves || named?.some((t) => !LOOKS.has(t))) return undefined
+  return {
+    name,
+    prompt: prompt.trim(),
+    schedule,
+    ...(schedule.kind === 'once' ? { first: schedule.run_at } : times && { times }),
+    tools: [],
+    // (Named, they'd have every MCP server there is by then as well, unless that's ruled out.)
+    toolsets: named?.length ? [...new Set([...named, 'no_mcp'])] : (named ?? LOOKING),
+    ...(typeof timezone === 'string' && timezone.trim() && { zone: timezone.trim() }),
+    ...(typeof catch_up === 'boolean' && { catchUp: catch_up }),
+  }
+}
+
+/** What a call was given, which Hermes keeps as JSON. */
+function argsOf(given: unknown): Record<string, unknown> {
+  try {
+    const args: unknown = typeof given === 'string' ? JSON.parse(given) : given
+    return args && typeof args === 'object' ? (args as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
+}
+
+/** How many runs an agent asked for, by number or in a word. Undefined for no end, null when that can't be told. */
+function timesOf(repeat: unknown): number | undefined | null {
+  const said = String(repeat ?? '').trim().toLowerCase()
+  if (['', 'forever', 'infinite', 'inf', 'none'].includes(said)) return undefined
+  const times = ['once', 'one', '1x'].includes(said) ? 1 : Number(said)
+  return !Number.isInteger(times) ? null : times > 0 ? times : undefined
+}
+
+const MINUTES: Record<string, number> = { m: 1, h: 60, d: 24 * 60 }
+/** "30m", "2 hours" or "day", in minutes. */
+function minutesIn(text: string): number | undefined {
+  const [, count, unit] = /^(\d*) *(m|mins?|minutes?|h|hrs?|hours?|d|days?)$/i.exec(text.trim()) ?? []
+  return (unit && Number(count || 1) * MINUTES[unit[0].toLowerCase()]) || undefined
+}
+
+/**
+ * When an agent asked for a routine to run, which Hermes takes in more ways than its cards say it: "in 20m" is once, that
+ * long after `at`. A date and time is once too, on the agent's clock unless it says whose. "30m" is over and over.
+ */
+function askedSchedule(text: string, at: number): AskedSchedule | undefined {
+  const later = /^in (.+)$/i.exec(text)
+  if (later) {
+    const minutes = minutesIn(later[1])
+    return minutes ? { kind: 'once', run_at: new Date(at + minutes * 60_000).toISOString() } : undefined
+  }
+  const dated = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i.exec(text)
+  if (dated) {
+    const [, day, time = '00:00', zone] = dated
+    const exact = Date.parse(`${day}T${time}${zone?.replace(/^(...)(\d\d)$/, '$1:$2') ?? 'Z'}`)
+    return Number.isNaN(exact) ? undefined : { kind: 'once', run_at: zone ? new Date(exact).toISOString() : `${day}T${time}` }
+  }
+  const expr = /^(?:[\d*/,-]+ ){4}[\w*/,-]+$/.test(text) ? text : cronOf(text)
+  if (expr) return { kind: 'cron', expr }
+  const minutes = minutesIn(text.replace(/^every /i, ''))
+  return minutes ? { kind: 'interval', minutes } : undefined
 }
 
 /** The routines a yes was for: the ones kept, or every one. */

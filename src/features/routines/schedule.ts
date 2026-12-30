@@ -156,6 +156,18 @@ function zonedInstant(y: number, mo: number, d: number, h: number, mi: number, z
   return guess
 }
 
+/** The moment of a time as an agent gives it: "2026-12-30T19:00" is by the clock of `zone`, and one that says its own zone is its own. */
+export function momentOf(time: string, zone: string) {
+  const wall = /^(\d+)-(\d+)-(\d+)T(\d+):(\d+)$/.exec(time)?.slice(1).map(Number)
+  if (!wall) return Date.parse(time)
+  const [y, mo, d, h, mi] = wall
+  try {
+    return zonedInstant(y, mo, d, h, mi, zone)
+  } catch {
+    return Date.parse(time) // unknown zone: this browser's clock
+  }
+}
+
 /** When a time-of-day routine next fires, on the wall clock of `zone`. */
 export function nextOccurrence(when: Extract<When, { kind: 'time' }>, zone: string, now = Date.now()): number | null {
   let tz = zone

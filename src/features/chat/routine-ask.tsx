@@ -1,16 +1,21 @@
-import { useEffect, type ReactNode } from 'react'
+import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Check } from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/ui/button'
 import { cn } from '@/lib/cn'
 import { haptic } from '@/lib/haptics'
-import { changedSchedule, type AskedRoutine, type RoutineApproval, type RoutineChange } from '@shared/routine-approval.ts'
+import { useNow } from '@/lib/use-now'
+import { changedSchedule, type AskedRoutine, type RoutineApproval, type RoutineChange, type Suggestion } from '@shared/routine-approval.ts'
 import { Glyph } from '@/features/routines/glyph'
 import { RoutineCard } from '@/features/routines/routine-card'
-import { capitalize, describeWhen, parseSchedule, relativeDate } from '@/features/routines/schedule'
+import { capitalize, describeWhen, momentOf, parseSchedule, relativeDate } from '@/features/routines/schedule'
 import { iconFor } from '@/features/routines/templates'
 import { useMediaContext } from '@/features/media/context'
-import { routinesKey, useRoutines, type Routine } from '@/state/routines'
+import { madeSince, routinesKey, useRoutineActions, useRoutines } from '@/state/routines'
+import { isAnswered, setUpFrom, type Suggesting } from '@/state/suggestions'
 import { useAgentTimezone } from '@/state/timezone'
+import { Swap } from './collapse'
 import { Folded } from './folded'
 
 /** What an agent suggests setting up, or changing: each routine as it'll be, before you say yes. */
@@ -63,7 +68,7 @@ function Row({ icon, name, when, end }: { icon: ReactNode; name: string; when?: 
 function Suggested({ routine, zone, on, onToggle }: { routine: AskedRoutine; zone?: string; on?: boolean; onToggle?: () => void }) {
   const row = (
     <Row
-      icon={<Glyph icon={iconFor(routine.schedule?.kind === 'once' ? 'custom-once' : undefined, routine.name)} size={36} />}
+      icon={<Glyph icon={glyphOf(routine)} size={36} />}
       name={routine.name}
       when={whenOf(routine, zone)}
       end={
@@ -80,7 +85,7 @@ function Suggested({ routine, zone, on, onToggle }: { routine: AskedRoutine; zon
       }
     />
   )
-  const more = [ends(routine), mayUse(routine.tools), sends(routine.sendsTo)].filter(Boolean).join(' ')
+  const more = moreOf(routine)
   return (
     <>
       {onToggle ? (
@@ -126,6 +131,11 @@ function whenOf({ schedule, first }: AskedRoutine, zone?: string) {
   if (when || (said && said !== (schedule as { expr?: string }).expr)) return capitalize(said)
   return starts ? `Starts ${starts}` : undefined
 }
+
+const glyphOf = ({ schedule, name }: AskedRoutine) => iconFor(schedule?.kind === 'once' ? 'custom-once' : undefined, name)
+
+/** What else there is to know before a yes: when it stops, what it may do by itself, and where what it finds goes. */
+const moreOf = (routine: AskedRoutine) => [ends(routine), mayUse(routine.tools), sends(routine.sendsTo)].filter(Boolean).join(' ')
 
 const ends = ({ times, schedule }: AskedRoutine) =>
   times && schedule?.kind !== 'once' ? (times === 1 ? 'Runs once.' : `Runs ${times} times, then stops.`) : ''
@@ -193,30 +203,93 @@ function Change({ change: { field, was, now } }: { change: RoutineChange }) {
   )
 }
 
-/** The routines you said yes to, where you said it: each as its card, once Hermes has it. */
-export function SetUp({ agentId, names, settled, children }: { agentId: string; names: string[]; settled?: boolean; children?: ReactNode }) {
-  const routines = useSuggested(agentId, names)
+/**
+ * The routines an agent suggested, where it did: each as its card, once Hermes has it. Hermes waits five minutes for a
+ * yes, so one it never got is still here to set up while it's `open`: until you say something else, or its time comes.
+ */
+export function SetUp({ agentId, names, steps = [], open = false, settled, children }: {
+  agentId: string
+  names: string[]
+  /** The steps that suggested them, which say all that setting one up takes. */
+  steps?: Suggesting[]
+  open?: boolean
+  settled?: boolean
+  /** In their place while there's none. */
+  children?: ReactNode
+}) {
+  const chatId = useMediaContext().sessionId
+  const routines = useRoutines(agentId).data
+  const zone = useAgentTimezone(agentId).data
+  const now = useNow(open, 30_000)
+  const offer = (step?: Suggesting) => {
+    if (!open || !step || !chatId || !routines || !zone || isAnswered(chatId, step)) return undefined
+    const routine = stillAhead(step.suggests, zone, now)
+    return routine && <Offered agentId={agentId} chatId={chatId} step={step} routine={routine} zone={zone} />
+  }
+  // The newest of each name that this chat has.
+  const here = chatId ? (routines ?? []).filter((r) => (r.chat ?? r.from) === chatId).reverse() : []
+  const cards = [...new Set(names)].map((name) => {
+    const step = steps.find((s) => s.proposed === name)
+    const made = here.find((r) => (step ? r.id === setUpFrom(chatId!, step) || madeSince(r, name, step.startedAt) : r.name === name))
+    return { name, made, card: made ? <RoutineCard agentId={agentId} routineId={made.id} /> : offer(step) }
+  })
   const qc = useQueryClient()
   // They're made as your yes lands, here or on another device: read them then.
-  const missing = routines.length < names.length
+  const missing = cards.some((c) => !c.made)
   useEffect(() => {
     if (settled || missing) void qc.invalidateQueries({ queryKey: routinesKey(agentId) })
   }, [settled, missing, qc, agentId])
-  if (!routines.length) return children
+  if (!cards.some((c) => c.card)) return children
   return (
     <div className="flex flex-col gap-2">
-      {routines.map((r) => (
-        <RoutineCard key={r.id} agentId={agentId} routineId={r.id} />
-      ))}
+      {cards.map(({ name, made, card }) =>
+        open && card ? <Swap key={name} id={made ? 'routine' : 'offer'}>{card}</Swap> : <Fragment key={name}>{card}</Fragment>,
+      )}
     </div>
   )
 }
 
-/** Suggested routines this chat has now, by name: the newest of each. */
-function useSuggested(agentId: string, names: string[]): Routine[] {
-  const chatId = useMediaContext().sessionId
-  const routines = useRoutines(agentId).data
-  if (!chatId || !routines) return []
-  const here = routines.filter((r) => (r.chat ?? r.from) === chatId).reverse()
-  return [...new Set(names)].flatMap((name) => here.find((r) => r.name === name) ?? [])
+/** A suggestion a yes can still set up as it's told here, with its one time made exact: undefined once that's past, or where Murmur has no words for when. */
+function stillAhead(suggested: Suggestion | undefined, zone: string, now: number): Suggestion | undefined {
+  if (!suggested) return undefined
+  const { schedule, zone: own = zone, ...rest } = suggested
+  if (schedule.kind !== 'once') return own === zone && whenOf(suggested, zone) ? suggested : undefined
+  const at = momentOf(schedule.run_at, own)
+  const run_at = new Date(at).toISOString()
+  return at > now ? { ...rest, schedule: { kind: 'once', run_at }, first: run_at } : undefined
+}
+
+/** One nobody said yes to in time: the routine it'll be, quieter than the card that asked, and as the routine's own card will show it. */
+function Offered({ agentId, chatId, step, routine, zone }: { agentId: string; chatId: string; step: Suggesting; routine: Suggestion; zone: string }) {
+  const { setUp } = useRoutineActions(agentId)
+  const [sent, setSent] = useState(false)
+  const yes = () => {
+    haptic()
+    setSent(true)
+    setUp(chatId, step, routine).catch(() => {
+      setSent(false)
+      toast.error('Couldn’t set it up. Try again.')
+    })
+  }
+  const more = moreOf(routine)
+  return (
+    <div role="group" aria-label={routine.name} className="flex w-full max-w-sm items-start gap-3 self-start rounded-2xl bg-fill-1 px-3 py-2.5">
+      <Glyph icon={glyphOf(routine)} size={36} />
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-3">
+          <p className="min-w-0 flex-1">
+            <span className="block text-subhead font-semibold wrap-break-word">{routine.name}</span>
+            <span className="block text-footnote text-ink-2">{whenOf(routine, zone)}</span>
+          </p>
+          <Button size="sm" variant="secondary" loading={sent} onClick={yes} className="flex-none">
+            Set it up
+          </Button>
+        </div>
+        <Folded lines="line-clamp-3" className="mt-1.5 text-footnote wrap-break-word text-ink-2">
+          {routine.prompt}
+        </Folded>
+        {more && <p className="mt-1.5 text-footnote text-ink-3">{more}</p>}
+      </div>
+    </div>
+  )
 }

@@ -6,6 +6,7 @@ import type { ChatItem } from '@/features/chat/types'
 // Routines an agent suggests (Hermes 1.1), or Hermes itself (1.1.2): the card at the end of a reply, and what becomes of them.
 
 const { answerApproval, getChat, openChat, wireChats } = await import('./chats')
+const { isAnswered } = await import('./suggestions')
 
 const summary = (name: string) => `"${name}" (0 8 * * *, first run Sat Dec 26 08:00 UTC, runs until you stop it): Remind me.; only looks things up, never acts; results go to inbox`
 const respond = vi.fn()
@@ -17,7 +18,7 @@ async function suggested(...names: string[]) {
   await openChat(id, 'default')
   emit('message.start')
   for (const name of names) {
-    emit('tool.start', { tool_id: name, name: 'cronjob_manage', args: { action: 'create', name } })
+    emit('tool.start', { tool_id: name, name: 'cronjob_manage', args: { action: 'create', name, prompt: 'Remind me.', schedule: '0 8 * * *' } })
     emit('tool.complete', { tool_id: name, name: 'cronjob_manage', result: { success: true, proposed: true, name, message: 'Asked at the end.' } })
   }
   emit('message.delta', { text: 'Every morning, then:' })
@@ -66,16 +67,20 @@ beforeEach(() => {
   resume.mockResolvedValue({ session_id: 'rt', running: true })
 })
 
-it('is a step that says it was only suggested, live and from history', async () => {
+it('is a step that says it was only suggested, and all of what, live and from history', async () => {
   const { id } = await suggested('Water the plants')
-  expect(steps(id)).toMatchObject([{ label: 'Suggesting a routine', proposed: 'Water the plants', routineId: undefined }])
+  expect(steps(id)).toMatchObject([
+    { label: 'Suggesting a routine', proposed: 'Water the plants', routineId: undefined, suggests: { prompt: 'Remind me.', schedule: { kind: 'cron', expr: '0 8 * * *' } } },
+  ])
   history([
     { id: 1, role: 'user', content: 'Remind me' },
-    { id: 2, role: 'assistant', content: '', tool_calls: [{ id: 'c1', function: { name: 'cronjob_manage', arguments: '{"action":"create","name":"Tea"}' } }] },
+    { id: 2, role: 'assistant', content: '', timestamp: 1000, tool_calls: [{ id: 'c1', function: { name: 'cronjob_manage', arguments: '{"action":"create","name":"Tea","prompt":"Remind me.","schedule":"in 20m"}' } }] },
     { id: 3, role: 'tool', tool_call_id: 'c1', tool_name: 'cronjob_manage', content: '{"success": true, "proposed": true, "name": "Tea", "message": "x"}' },
   ])
   await openChat('from-history', 'default')
-  await vi.waitFor(() => expect(steps('from-history')).toMatchObject([{ proposed: 'Tea', label: 'Suggesting a routine' }]))
+  // (That long after it was asked for, not after you look.)
+  const soon = { kind: 'once', run_at: new Date((1000 + 20 * 60) * 1000).toISOString() }
+  await vi.waitFor(() => expect(steps('from-history')).toMatchObject([{ proposed: 'Tea', label: 'Suggesting a routine', suggests: { schedule: soon } }]))
 })
 
 it('is answered once or not at all, never for later ones too', async () => {
@@ -127,6 +132,24 @@ it('goes when you say something else instead, and says so when it waited too lon
   const late = await suggested('Water the plants')
   emit('request.cancel', { id: late.request, method: 'approval', reason: 'timeout' })
   expect(card(late.id)).toMatchObject({ status: 'expired' })
+})
+
+it('has had its answer once you’ve given one, here or on another device, but not when it waited too long', async () => {
+  const over = (id: string) => steps(id).map((step) => isAnswered(id, step))
+  const some = await suggested('Water the plants', 'Pay rent')
+  expect(over(some.id)).toEqual([false, false])
+  // (The one a yes leaves out is a no.)
+  answerApproval(some.id, some.request, 'once', undefined, undefined, [0])
+  expect(over(some.id)).toEqual([true, true])
+  const none = await suggested('Water the plants')
+  answerApproval(none.id, none.request, 'deny')
+  expect(over(none.id)).toEqual([true])
+  const elsewhere = await suggested('Water the plants')
+  emit('request.cancel', { id: elsewhere.request, method: 'approval', reason: 'settled' })
+  expect(over(elsewhere.id)).toEqual([true])
+  const late = await suggested('Water the plants')
+  emit('request.cancel', { id: late.request, method: 'approval', reason: 'timeout' })
+  expect(over(late.id)).toEqual([false])
 })
 
 it('goes without a word when nobody took up Hermes’s own offer, and is set up like any other when you do', async () => {

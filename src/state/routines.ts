@@ -55,7 +55,9 @@ import {
   type RoutineNote,
   type RoutineNotes,
 } from '@shared/routines.ts'
+import type { Suggestion } from '@shared/routine-approval.ts'
 import { isQuiet } from '@shared/silence.ts'
+import { answer, type Suggesting } from '@/state/suggestions'
 
 // ── Shapes ──────────────────────────────────────────────────────────────────
 
@@ -110,6 +112,8 @@ export type Routine = {
   from?: string
   /** Murmur has noted the chat it was set up in (reporting there or not). */
   noted: boolean
+  /** Its agent suggested it, and was then told that nothing was saved: your yes came late. */
+  late?: boolean
   /** Its runs that found something, as kept on it, newest first (only for one that reports to a chat). */
   findings: Finding[]
   /** When the newest run read for findings started: none up to then needs reading again. */
@@ -206,6 +210,7 @@ function toRoutine(j: RawJob, agentId: string): Routine {
     chat: reportsTo(j),
     from: madeIn(j),
     noted: typeof j.murmur_chat === 'string' && j.murmur_chat !== '',
+    late: j.murmur_late === true,
     findings: findingsOf(j),
     findingsRead: typeof j.murmur_read === 'number' ? j.murmur_read : 0,
     failing: failingOf(j),
@@ -257,20 +262,22 @@ async function note(agentId: string, routineId: string, change: (note: RoutineNo
 export const routinesKey = (agentId: string) => ['routines', agentId] as const
 export const routineRunsKey = (agentId: string) => ['routine-runs', agentId] as const
 
+async function fetchRoutines(agentId: string): Promise<Routine[]> {
+  const [rows, notes] = await Promise.all([api.get<RawJob[]>(`/api/cron/jobs?${p(agentId)}`), notesOf(agentId)])
+  const jobs = Array.isArray(rows) ? rows : []
+  const list = jobs.map((j) => toRoutine(noted(j, notes), agentId)).sort((a, b) => a.createdAt - b.createdAt)
+  // A routine removed elsewhere (by its agent, in Hermes) leaves its note behind.
+  const live = jobs.map((j) => j.id)
+  const left = Object.keys(notes).find((id) => !live.includes(id))
+  if (left) void note(agentId, left, () => ({}), live).catch(() => {})
+  return healNextRuns(agentId, list)
+}
+
 export function useRoutines(agentId: string | undefined, { live = false } = {}) {
   return useQuery({
     queryKey: routinesKey(agentId ?? ''),
     enabled: Boolean(agentId),
-    queryFn: async () => {
-      const [rows, notes] = await Promise.all([api.get<RawJob[]>(`/api/cron/jobs?${p(agentId!)}`), notesOf(agentId!)])
-      const jobs = Array.isArray(rows) ? rows : []
-      const list = jobs.map((j) => toRoutine(noted(j, notes), agentId!)).sort((a, b) => a.createdAt - b.createdAt)
-      // A routine removed elsewhere (by its agent, in Hermes) leaves its note behind.
-      const live = jobs.map((j) => j.id)
-      const left = Object.keys(notes).find((id) => !live.includes(id))
-      if (left) void note(agentId!, left, () => ({}), live).catch(() => {})
-      return healNextRuns(agentId!, list)
-    },
+    queryFn: () => fetchRoutines(agentId!),
     staleTime: 15_000,
     // While a sheet is open, keep "Next" and fresh runs current.
     refetchInterval: live ? 30_000 : false,
@@ -729,6 +736,40 @@ async function createCustom({ agentId, prompt, when, name, deliver }: CustomInpu
   return created.id
 }
 
+/** Whether a routine is one an agent suggested, made since. (`at`, when it did, can be by a clock a little off Hermes's.) */
+export const madeSince = (r: Routine, name: string, at: number) => r.name === name && r.createdAt > at - 2 * 60_000
+
+/**
+ * A routine an agent suggested in a chat, by that step, set up just as it did: for a yes that comes once Hermes has
+ * stopped waiting for one. It reports to that chat, as one set up there does.
+ */
+export async function setUpSuggested(agentId: string, chat: string, step: Suggesting, suggested: Suggestion) {
+  const zone = await ensureAgentTimezone(agentId)
+  // There already: a yes on another device, or one from here whose answer was lost.
+  const there = (await fetchRoutines(agentId)).find((r) => madeSince(r, suggested.name, step.startedAt) && (r.chat ?? r.from ?? chat) === chat)
+  const id = there?.id ?? (await createSuggested(agentId, suggested, zone))
+  // (One Hermes set up itself had its yes in time.)
+  await note(agentId, id, (n) => ({ ...n, chat, late: !there?.from || undefined }))
+  answer(chat, step, id)
+}
+
+async function createSuggested(agentId: string, { name, prompt, schedule, ...more }: Suggestion, zone: string) {
+  const when = parseSchedule(schedule)
+  const created = await api.post<RawJob>(`/api/cron/jobs?${p(agentId)}`, {
+    name,
+    prompt,
+    schedule: schedule.kind === 'cron' ? schedule.expr : toSchedule(when!),
+    deliver: 'local',
+    // Said, so it can do no more than what was suggested: a routine made without them gets every one there is.
+    enabled_toolsets: more.toolsets,
+    repeat: more.times,
+    timezone: more.zone,
+    catch_up: more.catchUp,
+  })
+  if (!more.zone) await pin(agentId, created, when, zone)
+  return created.id
+}
+
 async function setRoutineEnabled(routine: Routine, on: boolean) {
   const res = await api.post<RawJob>(job(routine.id, routine.agentId, on ? 'resume' : 'pause'))
   // Back on means "from now on", at the right local time.
@@ -855,6 +896,9 @@ export function useRoutineActions(agentId: string) {
   return {
     createFromTemplate: (input: Omit<TemplateInput, 'agentId'>) => createFromTemplate({ ...input, agentId }).finally(settle),
     createCustom: (input: Omit<CustomInput, 'agentId'>) => createCustom({ ...input, agentId }).finally(settle),
+    /** Done once it's among the routines, for its card to take the suggestion's place. */
+    setUp: (chat: string, step: Suggesting, suggested: Suggestion) =>
+      setUpSuggested(agentId, chat, step, suggested).finally(() => qc.invalidateQueries({ queryKey: key })),
     setEnabled: async (routine: Routine, on: boolean) => {
       const before = routine.enabled
       patch(routine.id, { enabled: on, nextAt: on ? routine.nextAt : undefined })

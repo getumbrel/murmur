@@ -150,6 +150,8 @@ export type Reporting = {
   murmur_template?: unknown
   /** The chat it was set up in. */
   murmur_chat?: unknown
+  /** Your yes to it came late (RoutineNote). */
+  murmur_late?: unknown
   /**
    * Its runs that found something, newest first. Hermes lists only a
    * routine's newest runs, so a busy one's findings would fall out of reach.
@@ -196,6 +198,8 @@ export type RoutineNote = {
   template?: string
   /** The chat it was set up in. */
   chat?: string
+  /** Its agent suggested it, and your yes came once Hermes had stopped waiting for one and told the agent that nothing was saved. */
+  late?: boolean
   /** Its runs that found something, newest first. */
   findings?: Finding[]
   /** When the newest run read for findings started (ms). */
@@ -233,6 +237,7 @@ export function noted<J extends { id: string }>(job: J, notes: RoutineNotes): J 
     ...job,
     murmur_template: note.template ?? old.murmur_template,
     murmur_chat: note.chat ?? old.murmur_chat,
+    murmur_late: note.late,
     murmur_findings: withFindings(findingsOf({ murmur_findings: note.findings }), findingsOf(old)),
     murmur_read: Math.max(read(note.read), read(old.murmur_read)),
   }
@@ -454,7 +459,7 @@ export const CARD_NOTE =
 /** Each finding's words, at most; and how many findings go along at once. */
 const ALONG_LIMIT = { text: 4000, findings: 5 }
 
-export type Carried = { routine: string; when: string; text: string; failed?: boolean }
+export type Carried = { routine: string; when: string; text: string; failed?: boolean; /** It didn't run: it was set up then, from what the agent had suggested. */ setUp?: boolean }
 
 /**
  * What goes along with a message: what routines reported in the chat since
@@ -470,6 +475,11 @@ export function along({ found, note = false, card = false, more = [] }: { found:
   const shown = found.slice(-ALONG_LIMIT.findings)
   if (shown.length < found.length) lines.push('', `(${found.length - shown.length} earlier reports left out.)`)
   for (const f of shown) {
+    if (f.setUp) {
+      // (Hermes says beside it that nothing was saved.)
+      lines.push('', `The person set up the routine you suggested, “${f.routine}”, ${f.when}, after its card had timed out. It’s saved, even if a note here says nothing was, so don’t schedule it again.`)
+      continue
+    }
     const text = f.text.length > ALONG_LIMIT.text ? `${f.text.slice(0, ALONG_LIMIT.text).trimEnd()}…` : f.text
     const said = f.failed ? `couldn’t run ${f.when}` : `reported in this chat ${f.when}`
     lines.push('', `Your routine “${f.routine}” ${said}:`, text)

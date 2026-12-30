@@ -45,6 +45,7 @@ import { AppsIcon, CardIcon, IconChip, PasswordsIcon } from '@/ui/icons'
 import { toolLabel } from './tool-labels'
 import { StillRunning } from '@/features/chat-screen/still-running'
 import type { Running } from './running'
+import type { Suggestion } from '@shared/routine-approval.ts'
 import { AskingChip, StopAskingSheet } from '@/features/chat-screen/asking'
 import type { Unasked } from './asking'
 
@@ -1157,6 +1158,8 @@ function Chat({ scene }: { scene: Scene }) {
         )}
         items={items}
         busy={busy}
+        offers={scene === 'routines'}
+        media={scene === 'routines' ? { sessionId: scene } : undefined}
         agent={group ? undefined : ATLAS}
         // (Rewriting your last message: it's ringed, and what came after it steps back.)
         editingId={editing ? items.findLast((i) => i.kind === 'user')?.id : undefined}
@@ -1245,6 +1248,8 @@ function useFakeModels() {
       current: none ? undefined : { model: 'gpt-6.1-sol', provider: 'openai' },
     })
     qc.setQueryData(['thinking', ATLAS.id], { level: 'medium', shown: true })
+    qc.setQueryData(['timezone', ATLAS.id], 'Europe/Lisbon')
+    qc.setQueryData(['routines', ATLAS.id], [])
   })
 }
 
@@ -1461,7 +1466,8 @@ function routinesHistory(): ChatItem[] {
     ...more,
   })
   const plants = { name: 'Water the plants', schedule: { kind: 'cron', expr: '0 8 * * *' }, prompt: 'Remind me to water the plants on the balcony.', tools: [] } as const
-  const suggested = (name: string): ChatItem => ({ ...(tool('cronjob_manage', { name }, at + 1000, 900) as Extract<ChatItem, { kind: 'tool' }>), label: 'Suggesting a routine', proposed: name })
+  const trash = { name: 'Take out the trash', schedule: { kind: 'once', run_at: new Date(at + 6 * 3600_000).toISOString() }, prompt: 'Remind me to take out the trash.', tools: [], toolsets: [] } satisfies Suggestion
+  const suggested = (name: string, suggests?: Suggestion): ChatItem => ({ ...(tool('cronjob_manage', { name }, at + 1000, 900) as Extract<ChatItem, { kind: 'tool' }>), label: 'Suggesting a routine', proposed: name, suggests })
   return [
     { kind: 'user', id: uid('u'), text: 'Can you keep an eye on my inbox in the mornings?', at },
     suggested('Morning inbox'),
@@ -1495,6 +1501,9 @@ function routinesHistory(): ChatItem[] {
     }),
     ask({ command: 'Read the news', status: 'denied', choice: 'deny', routine: { kind: 'new', pick: false, routines: [{ ...plants, name: 'Read the news', tools: [] }] } }),
     ask({ title: 'Change this routine?', command: 'Pay the rent', status: 'approved', choice: 'once', routine: { kind: 'change', name: 'Pay the rent', changes: [] } }),
+    // Nobody was there to say yes: it can still be set up.
+    suggested(trash.name, trash),
+    ask({ command: trash.name, status: 'expired', routine: { kind: 'new', pick: false, routines: [trash] } }),
   ]
 }
 

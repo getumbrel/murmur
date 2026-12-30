@@ -66,9 +66,10 @@ import { sameRunning, stillRunning, type Kept, type Running } from '@/features/c
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, toSend, type Told } from '@shared/projects.ts'
 import { along, asItWent, CARD_NOTE, madeRoutine, proposedRoutine, soundsScheduled, toldIn, withoutNotes, type Carried } from '@shared/routines.ts'
-import { isOffer, keeping, keptOf } from '@shared/routine-approval.ts'
+import { isOffer, keeping, keptOf, readSuggestion } from '@shared/routine-approval.ts'
 import { finalWords } from '@shared/silence.ts'
 import { reportHere, reportKept } from '@/state/routines'
+import { answerSuggested } from '@/state/suggestions'
 import { agentRemoved, deletedChats, keepChat, keptChat, onForgetKeptFor, recoverySlot, stillOn } from '@/state/kept'
 import { tellTabs } from './tabs'
 import { atAddress } from './connection'
@@ -531,7 +532,10 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
         const made = tool.status === 'done' ? madeRoutine(tool.name, row.content) : undefined
         if (made) tool.routineId = made
         const proposed = tool.status === 'done' ? proposedRoutine(tool.name, row.content) : undefined
-        if (proposed) tool.proposed = proposed
+        if (proposed) {
+          tool.proposed = proposed
+          tool.suggests = readSuggestion(argsOf.get(tool), proposed, tool.startedAt)
+        }
         const noted = tool.status === 'done' ? notedBy(tool.name, argsOf.get(tool)) : undefined
         if (noted) tool.noted = noted
         const card = tool.status === 'done' ? cardOf(row.content) : undefined
@@ -4083,6 +4087,7 @@ export function answerApproval(id: string, requestId: string, choice: ApprovalCh
     if (requests.get(requestKey(id, requestId)) !== req) return
     rememberApproval(id, requestId, req.params.execution_generation)
     requests.delete(requestKey(id, requestId))
+    answerSuggested(id, getChat(id)?.items ?? [], card.routine)
     patch(id, (c) => ({
       items: c.items.map((i) =>
         i.kind === 'approval' && i.requestId === requestId && i.status === 'pending'
@@ -4752,6 +4757,7 @@ function onEvent(ev: GatewayEvent) {
                 found: found ?? i.found,
                 routineId: made ?? i.routineId,
                 proposed: proposed ?? i.proposed,
+                suggests: proposed ? readSuggestion(viaToolCall(name, payload.args ?? over.args)[0].args, proposed, i.startedAt) : i.suggests,
                 noted: noted ?? i.noted,
                 card: card ?? i.card,
               },
@@ -5067,6 +5073,9 @@ function onEvent(ev: GatewayEvent) {
       }
       requests.delete(requestKey(id, reqId))
       told.get(id)?.delete(reqId)
+      const items = getChat(id)?.items ?? []
+      const card = items.find((i) => i.kind === 'approval' && i.requestId === reqId)
+      if (card?.kind === 'approval' && !missed) answerSuggested(id, items, card.routine)
       return patch(id, (c) => ({
         status: c.status === 'waiting' && !stillWaiting(c, reqId) ? 'working' : c.status,
         items: c.items.flatMap((i) => (!isAsking(i) || i.requestId !== reqId ? [i] : missed ? late(i) : [])),

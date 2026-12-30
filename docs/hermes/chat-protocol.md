@@ -776,6 +776,13 @@ The agent then continues the turn and explains the outcome.
 - So far it's a test of theirs: only where `experiments.json`, in Hermes's own folder, says `{"routine_offer":"on"}`.
 - The turn stays open while the card waits. A yes says so in `status.update` with `kind` `schedule_outcome`, and nothing of
   the card is kept in the chat.
+- A card left alone goes with `request.cancel` and `timeout`, like any other, and Hermes lets go of what it was for: with
+  your next message the agent reads `[Schedule] Nothing you proposed was saved ("Morning news"): …`. The chat still has
+  what the step was given, so that's what Murmur sets it up from after that: `readSuggestion` in
+  `shared/routine-approval.ts`, and `setUpSuggested` in `src/state/routines.ts`. It names the tools Hermes would have
+  given it, since one made over REST without `enabled_toolsets` gets every tool a routine can have. And it says so to the
+  agent beside Hermes's own word on it (`along` in `shared/routines.ts`). Only one that reports here, and asks for nothing
+  Murmur couldn't give it the same way, can be: any other is left to the agent.
 
 **How to trigger an approval in testing.** The default profile here uses `approval_mode:"smart"`. In that
 mode an auxiliary LLM **auto‑approved** `rm -rf /tmp/x`, and `tool.complete.result.approval` read

@@ -7,9 +7,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { ChatItem } from '@/features/chat/types'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { answerApproval, createChat, getChat, hearReports, leaveChat, openChat, regenerate, send, wireChats } from '@/state/chats'
+import { setUpSuggested } from '@/state/routines'
 import { firstMessage } from '@shared/projects.ts'
 import { ASKS_SINCE } from '@shared/routine-approval.ts'
-import { along, MARK, NOTE } from '@shared/routines.ts'
+import { along, MARK, NOTE, type Carried } from '@shared/routines.ts'
 import { olderThan } from '../../shared/native-app.ts'
 import { agentName, api, connect, GATEWAY, HERMES, modelRequests, newChat, q, removeAgent, type Socket } from './client'
 import { toolsTag } from './fake-model'
@@ -30,7 +31,7 @@ afterAll(async () => {
   socket?.close()
   stopGateway()
 })
-type Job = { id: string; name: string; deliver: string }
+type Job = { id: string; name: string; prompt: string; deliver: string; enabled_toolsets: string[] | null; repeat: unknown; schedule: { run_at: string } }
 const routines = () => api.get<Job[]>(`/api/cron/jobs?${p}`)
 afterEach(async () => {
   for (const j of await routines()) await api.delete(`/api/cron/jobs/${j.id}?${p}`)
@@ -54,7 +55,7 @@ async function sayNo(id: string) {
 }
 
 /** Says something, and gives what the agent read of it. */
-async function say(id: string, text: string, reported: ReturnType<typeof sets>) {
+async function say(id: string, text: string, reported: Carried[]) {
   hearReports(id, () => reported)
   await send(id, text)
   await answered(id)
@@ -94,6 +95,39 @@ describe.runIf(GATEWAY)('a routine you ask for', () => {
     await sayNo(id)
     leaveChat(id)
   })
+})
+
+// Hermes waits only so long for a yes, and then tells the agent nothing came of it. Murmur keeps what it was for.
+it.runIf(ASKS)('one nobody said yes to in time can still be set up, as Hermes would have', async () => {
+  const suggested = async (name: string) => {
+    const id = await createChat(agent)
+    await say(id, 'What came of it?', sets(name))
+    return { id, step: getChat(id)!.items.find((i) => i.kind === 'tool' && i.proposed === name) as Extract<ChatItem, { kind: 'tool' }> }
+  }
+  const taken = await suggested('In time')
+  answerApproval(taken.id, card(taken.id)!.requestId, 'once')
+  await expect.poll(() => getChat(taken.id)!.status, { timeout: 60_000 }).toBe('idle')
+  await api.put(`/api/config?${p}`, { config: { approvals: { timeout: 2 } } })
+  try {
+    const { id, step } = await suggested('Late')
+    await expect.poll(() => getChat(id)!.status, { timeout: 60_000 }).toBe('idle')
+    expect(getChat(id)!.items.find((i) => i.kind === 'approval')).toMatchObject({ status: 'expired' })
+    expect((await routines()).map((r) => r.name)).toEqual(['In time'])
+
+    // (Twice, as from two devices, is once.)
+    await setUpSuggested(agent, id, step, step.suggests!)
+    await setUpSuggested(agent, id, step, step.suggests!)
+    const [inTime, late] = (await routines()).map(({ prompt, deliver, enabled_toolsets, repeat, schedule }) => ({ prompt, deliver, enabled_toolsets, repeat, at: Date.parse(schedule.run_at) }))
+    // (Asked for a little later, so for a little later.)
+    expect(late).toEqual({ ...inTime, at: expect.closeTo(inTime.at, -6) })
+
+    // The agent hears both, so Murmur's says which holds.
+    const read = await say(id, 'Thanks!', [{ routine: 'Late', when: 'today at 9:15 AM', text: '', setUp: true }])
+    expect(read).toContain('[Schedule] Nothing you proposed was saved ("Late")')
+    expect(read).toMatch(/The person set up the routine you suggested, “Late”.+It’s saved, even if a note here says nothing was/)
+  } finally {
+    await api.put(`/api/config?${p}`, { config: { approvals: { timeout: 300 } } })
+  }
 })
 
 // Its words are the agent's that asked for the chat, so nothing here says they're yours.

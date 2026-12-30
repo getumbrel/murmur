@@ -110,7 +110,7 @@ check.scenery = true
 | | |
 |---|---|
 | `chat(ask, answer, title)` | Has a chat that's already there |
-| `answers(ask, answer, title)` | What the agent will answer to these words, a word at a time |
+| `answers(ask, answer, title, calls)` | What the agent will answer to these words, a word at a time. `calls` are tools it uses first: `[{ name: 'terminal', args: { command: 'uptime' } }]` |
 | `url` | Where a browser on that machine opens it |
 
 `home`'s Hermes is installed from its own source, away from umbrelOS, as someone might have it on their own computer. Only `umbrelos` runs the Hermes that comes with Murmur, so between them a run covers both.

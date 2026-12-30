@@ -63,6 +63,8 @@ import { clock, dayName, timeHeaders, useToday } from './times'
 import { FailedLine, FindingLine } from '@/features/routines/finding-line'
 import { NotedLine } from '@/features/projects/cards'
 import { RoutineCard } from '@/features/routines/routine-card'
+import type { Suggesting } from '@/state/suggestions'
+import { keptOf } from '@shared/routine-approval.ts'
 import { SetUp } from './routine-ask'
 import { ReactionBadge, ReactionPills, Tapback } from './reactions'
 import { BubbleQuote, REPLY_SURFACE, ReplyFace, ReplyPill, passageRange, sourceOf, usePassage, washPassage } from './quote'
@@ -497,6 +499,8 @@ type Props = Handlers &
     onOlder?: () => Promise<void>
     /** The connection is down: a message Hermes hasn't taken yet shows it's waiting. */
     waiting?: boolean
+    /** A routine its agent suggested, whose card ran out, can still be set up from here. */
+    offers?: boolean
     /**
      * A message to open at (a search result's), the words to mark in it, and when that was asked: asked again, it opens there again.
      * With `spot` it's a place inside the message (Find's), which marks its own words: the thread only moves if that place is out of sight.
@@ -588,6 +592,7 @@ export function Thread({
   lead,
   onOlder,
   waiting,
+  offers,
   focus: asked,
   footer,
   className,
@@ -728,6 +733,8 @@ export function Thread({
   const shown = from || to < rows.length ? rows.slice(from, to) : rows
   // Somewhere back in the chat, with newer rows below what's shown.
   const back = to < rows.length
+  // Saying something else, or stopping the agent, passes over whatever it had suggested.
+  const passed = rows.findLastIndex((row) => row.kind === 'user' || row.kind === 'next' || row.kind === 'notice')
 
   // History appears without animation: whatever is there on first paint, and
   // any batch of several items landing at once (a transcript loading late).
@@ -1195,6 +1202,7 @@ export function Thread({
                               isNew={isNew(row.id)}
                               folded={folded.get(row.id)}
                               cards={cards.current}
+                              offers={offers && from + i > passed}
                               onApprove={stable.onApprove}
                               onStopAsking={handlers.onStopAsking ? stable.onStopAsking : undefined}
                               onAnswer={stable.onAnswer}
@@ -1566,6 +1574,8 @@ type TurnProps = Handlers & {
   folded?: string
   /** What the plugins' cards in it say. */
   cards?: CardWords
+  /** Nothing's been said since: a routine it suggested, whose card ran out, can still be set up. */
+  offers?: boolean
 }
 
 /** A settled turn only re-renders when one of its own items changes. */
@@ -1592,11 +1602,13 @@ const sameTurn = (a: TurnProps, b: TurnProps) =>
     )
   })
 
-/** Routines a stretch of steps only suggested, by name. */
-const namesOf = (items: WorkItem[]) => items.flatMap((i) => (i.kind === 'tool' && i.proposed ? [i.proposed] : []))
-const suggestions = (section: Section) => section.blocks.flatMap((b) => (b.kind === 'work' ? namesOf(b.items) : []))
-/** Its card for them is in the reply: open, or as you left it. */
-const asksRoutine = (section: Section) => section.blocks.some((b) => b.kind === 'approval' && b.item.routine?.kind === 'new')
+/** Routines a reply only suggested: the step for each, and the names of the ones whose card isn't in it, open or as you left it. */
+function suggestionsIn({ blocks }: Section) {
+  const steps = new Map<string, Suggesting>()
+  for (const b of blocks) if (b.kind === 'work') for (const i of b.items) if (i.kind === 'tool' && i.proposed) steps.set(i.proposed, i)
+  const asked = blocks.flatMap((b) => (b.kind === 'approval' ? keptOf(b.item.routine) : [])).map((r) => r.name)
+  return { steps: [...steps.values()], past: [...steps.keys()].filter((name) => !asked.includes(name)) }
+}
 
 const Turn = memo(function Turn({
   stream = noStream,
@@ -1612,6 +1624,7 @@ const Turn = memo(function Turn({
   isNew,
   folded,
   cards,
+  offers,
   onApprove,
   onStopAsking,
   onAnswer,
@@ -1673,6 +1686,7 @@ const Turn = memo(function Turn({
     )
     return new Map(runs.map((run, i) => [run.id, placed[i]]))
   }, [sections, agent])
+  const suggested = useMemo(() => sections.map(suggestionsIn), [sections])
   const foldedKeys = new Set(folded?.split('\n'))
   const tail = sections.at(-1)?.blocks.at(-1)
   // Waiting for you to take over its browser: the card that asks has the page in it.
@@ -1753,8 +1767,6 @@ const Turn = memo(function Turn({
                   const finds = found.get(block.id) ?? []
                   // Routines it set up, each under the step that did.
                   const routines = block.items.flatMap((i) => (i.kind === 'tool' && i.routineId ? [i.routineId] : []))
-                  // Ones it only suggested are where you said yes to them, or here once that's in the past.
-                  const suggested = asksRoutine(section) ? [] : namesOf(block.items)
                   // Steps that only wrote in a project's notes are said by what they noted.
                   const onlyNoted = !liveBlock && stoppedAfter == null && block.items.every((i) => i.kind === 'tool' && i.noted)
                   return (
@@ -1778,7 +1790,6 @@ const Turn = memo(function Turn({
                       ))}
                       {finds.length > 0 && <Finds finds={finds} agent={seed} />}
                       {seed && routines.map((id) => <RoutineCard key={id} agentId={seed} routineId={id} />)}
-                      {seed && suggested.length > 0 && <SetUp agentId={seed} names={suggested} />}
                       {/* What it wrote in a project's notes. */}
                       {block.items.map((i) => i.kind === 'tool' && i.noted && <NotedLine key={i.id} {...i.noted} />)}
                     </Fragment>
@@ -1815,7 +1826,7 @@ const Turn = memo(function Turn({
                 case 'hand':
                   return who && <HandCard key={block.id} item={block.item} agent={who} site={site} hue={hue} seed={seed} />
                 case 'approval':
-                  return <ApprovalCard key={block.id} item={block.item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} suggested={suggestions(section).length > 0} />
+                  return <ApprovalCard key={block.id} item={block.item} hue={hue} seed={seed} onApprove={onApprove} onStopAsking={onStopAsking} suggested={suggested[si].steps} offers={offers} />
                 case 'clarify':
                   return (
                     <ClarifyCard
@@ -1849,6 +1860,10 @@ const Turn = memo(function Turn({
                   )
               }
             })}
+            {/* Routines it only suggested, where their card was. (A reply that failed had none, and is asked for again.) */}
+            {seed && suggested[si].past.length > 0 && !(live && lastSection) && (
+              <SetUp agentId={seed} names={suggested[si].past} steps={suggested[si].steps} open={offers && section.blocks.at(-1)?.kind !== 'error'} />
+            )}
           </div>
         )
       })}

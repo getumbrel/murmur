@@ -9,7 +9,7 @@ import type { Told } from '@shared/projects.ts'
 import type { Found } from '@/features/umbrel/finds'
 import type { Shot } from '@/features/machine/shots'
 import type { SendApproval } from '@shared/mail-approval.ts'
-import type { RoutineApproval } from '@shared/routine-approval.ts'
+import type { RoutineApproval, Suggestion } from '@shared/routine-approval.ts'
 import type { WriteApproval } from '@shared/write-approval.ts'
 import type { RoomRef } from '@/features/media/files'
 
@@ -134,6 +134,8 @@ export type ChatItem =
       routineId?: string
       /** The routine it only suggested, by name: nothing is set up until you say yes on its card. */
       proposed?: string
+      /** That routine whole, for a yes that comes after its card has run out (where Murmur can set it up just as suggested). */
+      suggests?: Suggestion
       /** What it wrote down in its project's notes (shared/projects.ts), and which file those are. */
       noted?: { path: string; added: string[] }
       /** The whole address a browser step opened, for the link where its browser left off. */
