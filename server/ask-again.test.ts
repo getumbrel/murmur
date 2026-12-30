@@ -13,6 +13,7 @@ import {
   type AskHermes,
 } from './ask-again.ts'
 import { gatewayWire } from '../shared/chat-wire.ts'
+import { along } from '../shared/routines.ts'
 import type { HermesEvent } from './socket.ts'
 
 // A Hermes as ask-again.ts meets it: a chat's saved rows over REST, and a socket that
@@ -91,6 +92,10 @@ describe('the question to ask again', () => {
   it('is the chat’s last message, when the reply to it is what stopped', () => {
     expect(questionIn([asked, stopped])).toEqual({ row: 1, text: 'What should I cook this week?' })
   })
+  it('is whole, with what Murmur added kept beside your words', () => {
+    const whole = `${asked.content}\n\n${along({ found: [], note: true })}`
+    expect(questionIn([{ ...asked, api_content: whole }, stopped])).toEqual({ row: 1, text: whole })
+  })
   it('is nothing once the chat has moved on, or the message was more than words', () => {
     expect(questionIn([asked, stopped, { id: 3, role: 'user', content: 'Never mind' }])).toBeUndefined()
     expect(questionIn([asked, { id: 2, role: 'assistant', content: 'Pasta.' }])).toBeUndefined()
@@ -135,6 +140,21 @@ describe('a question kept for when the model is back', () => {
     expect(fake.state.closed).toBe(1)
     expect(store.list('h')).toEqual([])
     expect(kept()).toEqual([])
+  })
+
+  it('goes whole, with which words are yours, and is known by them after', async () => {
+    const whole = `${asked.content}\n\n${along({ found: [], note: true })}`
+    fake.state.rows = [{ ...asked, api_content: whole }, stopped]
+    const store = make()
+    await store.hold('h', 'default', 'chat1', Date.now() + HOUR)
+    store.stop()
+    // (Kept by a hash of the whole, which still fits the row after a restart.)
+    const again = make()
+    await again.resume()
+    expect(again.list('h')).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(HOUR + MARGIN_MS + 1000)
+    expect(submits()[0].params).toMatchObject({ text: whole, words: asked.content })
+    again.stop()
   })
 
   it('is let go, unasked, when the person wrote since', async () => {

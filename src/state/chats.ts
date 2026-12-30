@@ -64,8 +64,8 @@ import { endsReply, isSet, leftByUndo, setAside } from '@shared/undone.ts'
 import { absorbedOf, beginsTurn, holdsSummary, isYours, namesOf, roleOf, yoursOf } from '@shared/wake.ts'
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
-import { notedBy, offeredIn, startedFrom, toldBy, type Told } from '@shared/projects.ts'
-import { along, CARD_NOTE, madeRoutine, proposedRoutine, soundsScheduled, toldIn, type Carried } from '@shared/routines.ts'
+import { notedBy, offeredIn, startedFrom, toldBy, toSend, type Told } from '@shared/projects.ts'
+import { along, asItWent, CARD_NOTE, madeRoutine, proposedRoutine, soundsScheduled, toldIn, withoutNotes, type Carried } from '@shared/routines.ts'
 import { isOffer, keeping, keptOf } from '@shared/routine-approval.ts'
 import { finalWords } from '@shared/silence.ts'
 import { reportHere, reportKept } from '@/state/routines'
@@ -294,7 +294,7 @@ export type Row = {
   id?: number
   role: string
   content?: string | null
-  /** Only the prefix of a correction's private context identifies a changed answer. */
+  /** What the agent read, where that isn't just your words: what Murmur added (`asItWent`), or an answer you cut in on (`changedCourse`). */
   api_content?: unknown
   /** The pictures saved in your message itself, when Hermes saved it in parts. */
   pictures?: string[]
@@ -371,6 +371,12 @@ function mailRead(name: string, args: unknown, subjects: Map<string, string> | u
 /** Per live chat: what its email searches found (message id → subject). */
 const mailSubjects = new Map<string, Map<string, string>>()
 
+/** Where the agent started the chat from, if it did with this message, and all of it: that's what goes when it's asked again. */
+function startedOf(raw: string) {
+  const from = startedFrom(raw)
+  return from && { ...from, whole: raw }
+}
+
 /** `errands`: the helpers the agent sent off, from these rows or a wider look at the chat. */
 function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand> = errandsOf(rows), previous?: number): ChatItem[] {
   const items: ChatItem[] = []
@@ -419,8 +425,8 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
             stoppedAfter: Math.max(1, Math.round(row.timestamp - previous)),
           }),
           reactions: reactionsOf(row.display_metadata?.reactions),
-          started: startedFrom(raw),
-          knows: toldBy(raw),
+          started: startedOf(raw),
+          knows: toldBy(asItWent({ ...row, content: raw })),
         })
       }
       previous = row.timestamp
@@ -1181,8 +1187,8 @@ async function readHistory(id: string, profile: string, speaker?: Speaker) {
       unkept: undefined,
       stalled: undefined,
       older,
-      told: c.told || rows.some((r) => r.role === 'user' && toldIn(r.content ?? '')),
-      offered: c.offered || rows.some((r) => r.role === 'user' && offeredIn(r.content ?? '')),
+      told: c.told || rows.some((r) => r.role === 'user' && toldIn(asItWent(r))),
+      offered: c.offered || rows.some((r) => r.role === 'user' && offeredIn(asItWent(r))),
     }))
     return true
   }
@@ -2231,7 +2237,7 @@ async function deliver(
         if (!valid()) throw new Error('The chat changed.')
         went = turnsAt(id)
         return onChat<SubmitResult>(id, 'prompt.submit', {
-          text: prompt, profile: chat.profile, ...spoken, ...(turn && { queued: true }), ...(submission && { submission_id: submission }),
+          ...toSend(prompt), profile: chat.profile, ...spoken, ...(turn && { queued: true }), ...(submission && { submission_id: submission }),
         })
       }
       const res = question ? await whileSettling(submit) : await submit()
@@ -2327,6 +2333,9 @@ function lastAsked(items: ChatItem[], itemId: string) {
 /** A message's words with its files' refs ahead of them, the way it goes to Hermes. */
 const promptOf = (refs: string[], text: string) =>
   [refs.join('\n'), text].filter(Boolean).join('\n\n') || 'What do you see in this image?'
+
+/** The same message, whether or not Hermes keeps what Murmur added in with your words. */
+const sameWords = (a: string, b: string) => withoutNotes(a).trim() === withoutNotes(b).trim()
 
 function attachmentOf(id: string, itemId: string, index: number) {
   const item = getChat(id)?.items.find((i) => i.id === itemId)
@@ -2461,7 +2470,7 @@ function showWaiting(id: string, queue: InQueue[]) {
   const here = getChat(id)?.items.filter((i) => i.kind === 'user') ?? []
   const added = queue.flatMap(({ input_id: name, text = '' }) => {
     // (One just sent has no name yet.)
-    const known = here.some((i) => (!!name && i.names?.includes(name)) || (i.rowId == null && (prompts.get(i.id) ?? i.text) === text))
+    const known = here.some((i) => (!!name && i.names?.includes(name)) || (i.rowId == null && sameWords(prompts.get(i.id) ?? i.text, text)))
     const yours = known ? undefined : yoursIn(text, { id: name ?? requestId(), at: Date.now(), names: name ? [name] : [] })
     if (!yours) return []
     unstarted.add(yours.id)
@@ -2597,7 +2606,7 @@ async function savedDraft(id: string, profile: string, entry: Pending) {
       if (row.role !== 'user') continue
       const ids = [row.submission_id, row.display_metadata?.submission_id].filter((v) => v != null)
       if (!ids.includes(entry.attempt)) continue
-      if (ids.some((v) => v !== entry.attempt) || row.content !== entry.text) return 'conflict' as const
+      if (ids.some((v) => v !== entry.attempt) || !sameWords(row.content ?? '', entry.text)) return 'conflict' as const
       return [...rows.slice(index), ...later.reverse().flat()]
     }
     if (rows.length < PAGE || (next && next <= (entry.after ?? 0))) return
@@ -2754,6 +2763,7 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
     attachments: target.attachments,
     at: Date.now(),
     was: target.was ?? target.id,
+    started: startedOf(words),
     knows: target.knows,
   }
   asked.set(id, Date.now())
@@ -2781,7 +2791,7 @@ async function askAgain(id: string, target: Extract<ChatItem, { kind: 'user' }>,
   const queued = (target.attachments ?? []).flatMap((a) => (a.kind === 'image' && a.path ? [a.path] : []))
   const submit = (inPlaceOf?: number) =>
     onChat<SubmitResult>(id, 'prompt.submit', {
-      text: prompt,
+      ...toSend(prompt),
       profile: chat.profile,
       submission_id: attempt,
       // Asking the very first message again empties the chat before it's answered.
@@ -2867,7 +2877,7 @@ async function askWhenBack(id: string, itemId: string) {
       ? (await readRows(id, now.profile, 0, { limit: 40, pictures: false }).catch(() => [] as Row[])).findLast((r) => isYours(r))
       : undefined
   if (!valid()) return
-  const rowId = mine.rowId ?? (saved?.content?.trim() === prompt.trim() ? saved.id : undefined)
+  const rowId = mine.rowId ?? (saved && sameWords(saved.content ?? '', prompt) ? saved.id : undefined)
   if (rowId == null) return stop()
   try {
     await askAgain(id, { ...mine, rowId, pending: undefined }, prompt, mine.text)
@@ -3019,7 +3029,7 @@ async function sendDraft(id: string, draft: Draft, profile: string) {
       await onChat(id, 'image.attach', { path })
       if (!valid()) return
     }
-    result = await onChat(id, 'prompt.submit', { text: entry.text, profile, submission_id: attempt })
+    result = await onChat(id, 'prompt.submit', { ...toSend(entry.text), profile, submission_id: attempt })
   } catch (error) {
     if (!valid()) return
     for (const path of pictures) void onChat(id, 'image.detach', { path }).catch(() => {})
@@ -3047,7 +3057,7 @@ export async function regenerate(id: string) {
   const last = savedMessage(getChat(id))
   if (!last) return
   const refs = (last.attachments ?? []).flatMap((a) => (a.kind === 'file' && a.path ? [fileRef(a.path)] : []))
-  const went = prompts.get(last.id)
+  const went = prompts.get(last.id) ?? last.started?.whole
   return askAgain(id, last, went ?? promptOf(refs, last.text), last.text, went === undefined)
 }
 
@@ -3710,7 +3720,7 @@ async function retry(id: string) {
   const text = prompts.get(lastUser.id) ?? lastUser.text
   const went = turnsAt(id)
   try {
-    taking(id, lastUser.id, await onChat<SubmitResult>(id, 'prompt.submit', { text, profile: chat.profile, queued: true }), went)
+    taking(id, lastUser.id, await onChat<SubmitResult>(id, 'prompt.submit', { ...toSend(text), profile: chat.profile, queued: true }), went)
     company.taken(chat)
   } catch (e) {
     patch(id, (c) => ({
@@ -4556,7 +4566,7 @@ function onEvent(ev: GatewayEvent) {
       if (stoppingReply.has(id)) void onChat(id, 'session.interrupt').catch(() => {})
       // A dashboard answers all that waited as one, and the newer ones say what that is: yours in it goes with it now.
       const held = !same && getChat(id)?.items.some(isHeld)
-      if (held && asks) patch(id, (c) => ({ items: takeIn(c.items, (i) => isHeld(i) && isAmong(prompts.get(i.id) ?? i.text, asks)) }))
+      if (held && asks) patch(id, (c) => ({ items: takeIn(c.items, (i) => isHeld(i) && isAmong(withoutNotes(prompts.get(i.id) ?? i.text), withoutNotes(asks))) }))
       // Everything sent from here shows as busy first, so an idle chat means it came from elsewhere.
       const chat = getChat(id)
       if (isBusy(chat)) {

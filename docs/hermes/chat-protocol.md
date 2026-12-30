@@ -381,7 +381,8 @@ the raw DB rows, paged, with the latest 500 by default [live]. Each row carries 
   and `finish_reason:"tool_calls"`;
 - the tool row has `role:"tool"`, `tool_call_id`, `tool_name` and `content:"{\"output\": \"hello-from-murmur\\n2026\", \"exit_code\": 0, \"error\": null}"`;
 - other columns: `reasoning`, `codex_message_items` (a **JSON string** here, but a decoded list over RPC),
-  `display_kind` and `api_content`, which is the model‑facing text with the injected Umbrel runtime context.
+  `display_kind` and `api_content`, which is the model‑facing text with the injected Umbrel runtime context, and with
+  what Murmur added to your message ([§3.1](#31-promptsubmit--live)).
 
 **Hidden rows** come too, words and all, and what they mean depends on why Hermes hid them [live, 1.1.1]:
 
@@ -458,6 +459,15 @@ Params:
 - `session_id`, `text`, and `profile`, which is harmless and recommended for non‑default profiles.
 - `queued:true`: for a drain from a client‑side queue, see [§4](#4-interrupt-steer-queueing-and-per-session-model-or-effort).
 - `display_kind:"hidden"`: a model‑only turn.
+- `api_text`: what the agent reads in place of `text`, which is then only what you typed. For a gateway that keeps the
+  chats alone; a dashboard refuses it. [live, 1.0.0 to 1.1.2]
+  - Hermes goes by `text` where it matters what you said, such as whether you asked for
+    [a routine](#51-approval--live). So Murmur's notes to the agent go in `api_text`: `toSend` in `shared/projects.ts`,
+    and `words` in `shared/chat-wire.ts`. What an agent starts a chat with isn't yours at all, so that goes as one.
+  - The row has your words in `content` and all of it in `api_content`. `asItWent` in `shared/routines.ts` puts them
+    together again.
+  - It's sent instead of what Hermes made of `text`, so what it wrote of a picture for a model that can't see is lost.
+    A message with a picture goes as one ([`workarounds.md`](workarounds.md)).
 - `title_preview`.
 - Edit and regenerate: `truncate_before_row_id` + `confirm_truncate:true`. Hermes forgets everything from that row
   on, whichever device it was said on, so Murmur first makes sure it has all of it (`upToDate` in
@@ -752,6 +762,12 @@ The agent then continues the turn and explains the outcome.
 "description":"Schedule \"Morning news\" (every weekday at 8am, first run Mon Dec 28 08:00 UTC, runs until you stop it): Sum up the news.; only looks things up, never acts; runs on your main model, …; results go to inbox\nWhy: you just had this done once; Hermes can repeat it for you"
 ```
 
+- **One you asked for has no card**, if all it does is message you, with nothing but what it can look up: the step's
+  result has `saved_without_card`. For that your message has to ask for it by itself. Hermes looks through all of `text`
+  for a word that takes it back or leaves it open ("not", "unless", "might"), and then has a model quote where you asked
+  (`tools/cronjob_consent.py`, `approval/smart.py`). It only knows how that's asked in English.
+- That's why nothing of Murmur's may be in `text` ([§3.1](#31-promptsubmit--live)): its notes have such words, and what
+  a routine found can ask for anything. A dashboard that keeps the chats takes only the whole, so there the card comes.
 - When it runs is a cron line, `every 30m`, or days and a time as the agent put them. `shared/routine-approval.ts` reads them all.
 - An offer (`cron/routine_offer.py`) comes after a reply you asked for that used a tool, once that's saved. Hermes asks the
   chat's model a question of its own, which the chat never shows. Only its `Why:` tells it from one the agent suggests.

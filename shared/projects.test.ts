@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { asksIn } from './message.ts'
-import { changeNote, newNotes, notedBy, projectNews, readNotes, roomContext, toldBy, toldNotSaid } from './projects.ts'
+import { changeNote, firstMessage, newNotes, notedBy, projectNews, readNotes, roomContext, toldBy, toldNotSaid, toSend } from './projects.ts'
 import { along } from './routines.ts'
 
 const place = { name: 'Kitchen', folder: '/data/projects/kitchen', mates: [{ id: 'default', name: 'Hermes', role: '' }] }
@@ -36,6 +36,14 @@ it('knows from a message what the agent was told with it', () => {
   expect(toldBy(sent)).toEqual(told)
   expect(toldBy('Which oven?')).toBeUndefined()
   expect(projectNews(place, { how: false, elsewhere: [], told })).toEqual([])
+})
+
+it('says which words of a message are yours: none, when an agent started the chat with it', () => {
+  const ask = 'Remind me at 19:00 to take out the trash'
+  const text = `${ask}\n\n${along({ found: [], note: true })}`
+  expect(toSend(text)).toEqual({ text, words: ask })
+  const brief = firstMessage({ title: 'Bins', brief: ask }, { ...place, project: 'p_1a2b', mates: ['default'] }, file, { agent: 'default', chat: 'c1' }, true)
+  expect(toSend(brief)).toEqual({ text: brief })
 })
 
 it('tells what Murmur said to the agent from what was said in the chat', () => {

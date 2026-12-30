@@ -429,6 +429,18 @@ export const withoutNotes = (stored: string) =>
     })
     .join('')
 
+const NOTES = new RegExp(`${MARK}[^]*?${END}`, 'g')
+
+/**
+ * A message as it went to Hermes, from its row: your words, and under them what Murmur added. Where the gateway keeps
+ * the chats, the words can be yours alone, with the rest in what the agent read (docs/hermes/chat-protocol.md, §3.1).
+ */
+export function asItWent({ content, api_content: read }: { content?: string | null; api_content?: unknown }) {
+  const words = content ?? ''
+  if (typeof read !== 'string' || words.includes(MARK)) return words
+  return [words, ...(read.match(NOTES) ?? [])].join('\n\n')
+}
+
 /** The note on how routines report here, in a message as stored. */
 export const toldIn = (raw: string) => raw.includes(MARK) && raw.includes(NOTE)
 

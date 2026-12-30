@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   along,
+  asItWent,
   couldntRun,
   failingOf,
   failureIn,
@@ -406,6 +407,33 @@ describe('what goes along with a message', () => {
     expect(withoutNotes(`${sent}\n--- Attached Context ---\n\nnotes.txt: hello`)).toBe('What did they say?\n--- Attached Context ---\n\nnotes.txt: hello')
     const told = `Watch my inbox\n\n${open(along({ found: [], note: true }))}`
     expect(withoutNotes(`${told}\n\nAnd book it\n\n${open(along({ found: [], card: true }))}\n\nThanks`)).toBe('Watch my inbox\n\nAnd book it\n\nThanks')
+  })
+})
+
+describe('a message as it went, from its row', () => {
+  const finding = { routine: 'Watch for AIS replies', when: 'today at 9:14 AM', text: '**AIS replied.**' }
+  const note = along({ found: [finding], note: true })
+
+  it('is your words with what Murmur added under them, wherever Hermes keeps that', () => {
+    const whole = `Remind me at 7\n\n${note}`
+    // A dashboard's, or one from before Murmur kept the two apart.
+    expect(asItWent({ content: whole })).toBe(whole)
+    expect(asItWent({ content: whole, api_content: `${whole}\n--- Attached Context ---\n\nnotes.txt: hello` })).toBe(whole)
+    // A gateway's.
+    expect(asItWent({ content: 'Remind me at 7', api_content: whole })).toBe(whole)
+    expect(toldIn(asItWent({ content: 'Remind me at 7', api_content: whole }))).toBe(true)
+  })
+
+  it('has each note of two that waited together, and nothing of what Hermes adds for the agent', () => {
+    const card = along({ found: [], card: true })
+    const read = `[Schedule] Nothing you proposed was saved.\n\nWhat did they say?\n\n${note}\n\nAnd book it\n\n${card}\n--- Attached Context ---\n\nnotes.txt: hello`
+    expect(asItWent({ content: 'What did they say?\n\nAnd book it', api_content: read })).toBe(`What did they say?\n\nAnd book it\n\n${note}\n\n${card}`)
+    expect(asItWent({ content: 'Hi', api_content: '[Schedule] Nothing you proposed was saved.\n\nHi' })).toBe('Hi')
+  })
+
+  it('is just your words when Murmur added nothing, and nothing when there are none', () => {
+    expect(asItWent({ content: 'Hi', api_content: null })).toBe('Hi')
+    expect(asItWent({ content: null })).toBe('')
   })
 })
 

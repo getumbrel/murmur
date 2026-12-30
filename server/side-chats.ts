@@ -162,6 +162,7 @@ async function begin(hermes: Hermes, socket: HermesSocket, place: Place, ask: As
       profile: agent, session_id: chat.session_id, text: firstMessage(ask, place, notes, place, own), submission_id: name,
       // (Several questions as one card are only for a chat that's open: these wait for the person, one at a time.)
       clarify_batch: false,
+      // (And no `words`: an agent wrote it, so a routine it asks for isn't one the person did.)
     })
     return kept()
   } catch (error) {

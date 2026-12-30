@@ -14,7 +14,7 @@
 //   ::project{name="Kitchen" icon="home" know="Budget is $18,000 | Done by May"}
 //   ::chat{title="Compare ovens" brief="…"}
 
-import { CARD_NOTE, END, MARK, MARKS, NOTE, noteOf } from './routines.ts'
+import { CARD_NOTE, END, MARK, MARKS, NOTE, noteOf, withoutNotes } from './routines.ts'
 
 /** The first Hermes that keeps a chat in its project, and says which agents are in one. */
 export const PROJECTS_SINCE = '1.0.8'
@@ -257,6 +257,12 @@ export function startedFrom(raw: string): From | undefined {
   const from = raw.includes(MARK) && STARTED.exec(raw)
   return from ? { agent: from[1], chat: from[2] } : undefined
 }
+
+/**
+ * A message for Hermes: all of it, and what of that you wrote, which alone can ask for a routine without a card
+ * (shared/chat-wire.ts). In the one an agent started a chat with, that's nothing: its words are the agent's.
+ */
+export const toSend = (message: string) => ({ text: message, words: startedFrom(message) ? undefined : withoutNotes(message) })
 
 /** Asked of the agent, unseen, when a chat that's under way becomes part of a project. */
 export const joined = (place: Place, notes: string) =>

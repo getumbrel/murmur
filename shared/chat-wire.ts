@@ -215,13 +215,13 @@ async function missedReply(end: ReturnType<typeof replyEnd>) {
 
 /**
  * An ask as a Hermes whose dashboard runs the chats takes it: it refuses one with a word it doesn't
- * know. A message has no name of its own there. A chat has no project of its own as it's made
- * either: it's in the one whose folder it works in, so that folder is said to be meant, or an agent
- * with a folder of their own would work there instead.
+ * know. A message has no name of its own there, and always goes whole. A chat has no project of its
+ * own as it's made either: it's in the one whose folder it works in, so that folder is said to be
+ * meant, or an agent with a folder of their own would work there instead.
  */
 export function forDashboard(method: string, params: Params): Params {
   if (method === 'prompt.submit') {
-    const { submission_id: _name, clarify_batch: _batch, ...rest } = params
+    const { submission_id: _name, clarify_batch: _batch, words: _words, ...rest } = params
     return rest
   }
   if (method === 'session.create') {
@@ -277,7 +277,7 @@ const AGENTS_FOR_MS = 10_000
 const NEW_APPS_MS = 5000
 
 /** prompt.submit's keys the gateway takes as they are. */
-const SUBMIT_KEYS = ['queued', 'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview', 'finite', 'unattended', 'turn_author', 'api_text', 'model_override', 'clarify_batch']
+const SUBMIT_KEYS = ['queued', 'surface', 'voice_context', 'interrupted', 'voice_turn', 'display_kind', 'title_preview', 'finite', 'unattended', 'turn_author', 'model_override', 'clarify_batch']
 
 const MIME: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', heic: 'image/heic' }
 const mimeOf = (path: string) => MIME[path.split('.').pop()?.toLowerCase() ?? ''] ?? 'image/png'
@@ -860,8 +860,15 @@ export function gatewayWire(send: Send, hooks: WireHooks = {}) {
         if (row !== undefined) await mutate(id, 'rewind', { target_message_id: row })
         const c = chat(id)
         const photos = c.photos.splice(0)
+        // What you wrote (`words`) goes apart from what Murmur added for the agent, who reads the whole: Hermes takes `text`
+        // for all you typed, and sets up a routine it asks for without asking you again. (With a picture they go as one: what
+        // Hermes writes of it for a model that can't see goes into `text` too, and the agent would miss it.)
+        const apart = !photos.length && !!str(params.words) && params.words !== params.text
         // `clarify_batch`: several questions at once come as one card, as they always have.
-        const out: Params = { session_id: id, text: params.text, submission_id: str(params.submission_id) ?? requestId(), clarify_batch: true }
+        const out: Params = {
+          session_id: id, text: apart ? params.words : params.text, ...(apart && { api_text: params.text }),
+          submission_id: str(params.submission_id) ?? requestId(), clarify_batch: true,
+        }
         for (const key of SUBMIT_KEYS) if (params[key] !== undefined) out[key] = params[key]
         if (photos.length) out.attachments = photos
         try {

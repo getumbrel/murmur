@@ -124,6 +124,9 @@ function decide(body: Body, lines: ReadonlyMap<string, Line>): Reply {
   if (!body.tools?.length) {
     // A side call: a title, or Hermes summarizing the chat (which quotes it).
     const chat = messages.map((m) => textOf(m.content)).join('\n')
+    // Or Hermes asking whether a routine is what you asked for (approval/smart.py): all you said asks for it.
+    const said = chat.match(/<user_message>\n([\s\S]*?)\n<\/user_message>/)?.[1]
+    if (said !== undefined) return { kind: 'text', text: `APPROVE "${said}"` }
     const waitMs = Number(chat.match(/\[\[slow summary:\s*(\d+)\s*\]\]/)?.[1] ?? 0)
     return { kind: 'text', text: lineIn(chat)?.title ?? 'Contract test', waitMs: waitMs || undefined }
   }

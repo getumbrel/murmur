@@ -27,6 +27,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { liftsAt } from '../shared/limits.ts'
 import type { LiveWait } from '../shared/live.ts'
 import { requestId, SubmissionMismatch } from '../shared/chat-wire.ts'
+import { toSend } from '../shared/projects.ts'
+import { asItWent } from '../shared/routines.ts'
 import { beginsTurn } from '../shared/wake.ts'
 import type http from 'node:http'
 import { readFileSync } from 'node:fs'
@@ -62,6 +64,7 @@ type Row = {
   id: number
   role: string
   content?: string | null
+  api_content?: unknown
   display_kind?: string | null
   display_content?: string | null
   display_metadata?: { error_surface?: unknown; submission_id?: string } | null
@@ -119,7 +122,7 @@ export function questionIn(rows: Row[]): { row: number; text: string } | undefin
   // Nothing of the agent's own between the two: a reply that got somewhere before it stopped isn't asked over.
   if (rows.slice(rows.indexOf(asked) + 1, -1).length) return undefined
   if (asked.pictures?.length || asked.display_content != null) return undefined
-  return { row: asked.id, text: asked.content }
+  return { row: asked.id, text: asItWent(asked) }
 }
 
 // A page of a chat, if its order can be trusted. A clock that stepped back, a
@@ -466,7 +469,7 @@ export function createAskAgain(deps: Deps) {
           for await (const rows of history(hermes, held.chat, held.profile, row, true)) {
             if (!rows || closed || disputed) return
             user = rows.find((r) => r.id === row)
-            if (user && (user.role !== 'user' || user.content !== question.text || disagrees(user, sent))) return dispute()
+            if (user && (user.role !== 'user' || asItWent(user) !== question.text || disagrees(user, sent))) return dispute()
             if (sent && rows.some((r) => r.role === 'user' && r.id !== row && identifies(r, sent))) return dispute()
             if (!same && rows.some((r) => r.role === 'user' && r.id >= question.row && r.id < row)) return
           }
@@ -536,7 +539,7 @@ export function createAskAgain(deps: Deps) {
               if (closed || stopped || !deps.hermes(held.connection)) return done({ kind: 'unreached' })
               runtime = resumed.session_id
               receipt = await socket.call<Receipt>('prompt.submit', {
-                session_id: runtime, text: question.text, profile: held.profile,
+                session_id: runtime, ...toSend(question.text), profile: held.profile,
                 ...(submission && { submission_id: submission }),
                 ...(dashboard && {
                   truncate_before_row_id: question.row, confirm_truncate: true, confirm_empty_truncate: true,
@@ -597,7 +600,7 @@ export function createAskAgain(deps: Deps) {
     const last = rows?.at(-1)
     if (!rows || last?.role !== 'assistant' || last.display_kind === 'failed_turn') return
     const user = rows.findLast(beginsTurn)
-    if (!user || user.id < question.row || user.content !== question.text || !identifies(user, sent) || disagrees(user, sent)) return
+    if (!user || user.id < question.row || asItWent(user) !== question.text || !identifies(user, sent) || disagrees(user, sent)) return
     if (!rows.some((r) => r !== user && r.role === 'user' && identifies(r, sent))) return user.id
   }
 
@@ -633,7 +636,7 @@ export function createAskAgain(deps: Deps) {
       for (const r of rows) {
         if (r.role !== 'user' || r.id < cut) continue
         if (submission && identifies(r, submission)) {
-          if (named || disagrees(r, submission) || typeof r.content !== 'string' || digest(r.content) !== hash) return
+          if (named || disagrees(r, submission) || typeof r.content !== 'string' || digest(asItWent(r)) !== hash) return
           named = r
         }
         if (!first || first.id > r.id) first = r
@@ -641,7 +644,7 @@ export function createAskAgain(deps: Deps) {
     }
     if (named) return true
     if (first && disagrees(first, submission)) return false
-    return typeof first?.content === 'string' && digest(first.content) === hash
+    return typeof first?.content === 'string' && digest(asItWent(first)) === hash
   }
 
   function discard(copy: Copy) {

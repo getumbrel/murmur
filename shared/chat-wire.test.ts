@@ -49,7 +49,7 @@ describe('an ask of a Hermes whose dashboard keeps the chats', () => {
   })
 
   it('leaves out of a message what only a gateway takes', () => {
-    expect(forDashboard('prompt.submit', { session_id: 'rt', text: 'Tea', submission_id: 'one', clarify_batch: false })).toEqual({ session_id: 'rt', text: 'Tea' })
+    expect(forDashboard('prompt.submit', { session_id: 'rt', text: 'Tea', words: 'Tea', submission_id: 'one', clarify_batch: false })).toEqual({ session_id: 'rt', text: 'Tea' })
   })
 })
 
@@ -381,6 +381,24 @@ describe('sending', () => {
     // Sent with that message: the next one goes without.
     await wire.call('prompt.submit', { session_id: 's1', text: 'And this?' })
     expect(h.asked('prompt.submit')[1]).not.toHaveProperty('attachments')
+  })
+
+  it('sends your words apart from what Murmur added, which the agent reads with them', async () => {
+    const h = hermes({ 'image.attach_bytes': { path: '/att/a.jpg' } })
+    const wire = gatewayWire(h.send)
+    const whole = { text: 'Remind me at 7\n\n--- From Murmur ---\nThis chat is in Murmur.\n--- End from Murmur ---', words: 'Remind me at 7' }
+    await wire.call('prompt.submit', { session_id: 's1', ...whole })
+    // Nothing was added, or nobody said which words are yours: there's one text.
+    await wire.call('prompt.submit', { session_id: 's1', text: 'Tea', words: 'Tea' })
+    await wire.call('prompt.submit', { session_id: 's1', text: whole.text })
+    // With a picture it goes as one: what Hermes writes of it for a model that can't see is put in `text`.
+    await wire.call('image.attach_bytes', { session_id: 's1', data: 'AAA', name: 'a.jpg' })
+    await wire.call('prompt.submit', { session_id: 's1', ...whole })
+    const [apart, ...one] = h.asked('prompt.submit')
+    expect(apart).toMatchObject({ text: whole.words, api_text: whole.text })
+    expect(one.map((p) => p.text)).toEqual(['Tea', whole.text, whole.text])
+    for (const p of one) expect(p).not.toHaveProperty('api_text')
+    for (const p of [apart, ...one]) expect(p).not.toHaveProperty('words')
   })
 
   it('keeps the pictures for another try when a send fails', async () => {

@@ -78,8 +78,8 @@ export type ChatItem =
       /** With Hermes, for after the turn under way, which answers another: it stays at the end too, until its own begins. */
       waits?: boolean
       reactions?: Reaction[]
-      /** The agent wrote this itself, to start the chat from another one: that chat, and whose it is (shared/projects.ts). */
-      started?: { agent: string; chat: string }
+      /** The agent wrote this itself, to start the chat from another one: that chat, whose it is (shared/projects.ts), and all it was told, for Try again. */
+      started?: { agent: string; chat: string; whole: string }
       /** How much of its project the agent was told with this (shared/projects.ts). */
       knows?: Told
     }

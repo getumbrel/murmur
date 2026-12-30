@@ -1,6 +1,7 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asked, emit, events, get, rpc, stored, submits } from './fake-hermes'
 import { gatewayWire } from '@shared/chat-wire.ts'
+import { along } from '@shared/routines.ts'
 import type { ChatItem } from '@/features/chat/types'
 import type { GatewayEvent } from '@/hermes/gateway'
 
@@ -222,7 +223,16 @@ describe('a draft after a cut', () => {
     })
   })
 
-  it.each(['saved', 'different id', 'different words'])('keeping a plain send through a lost reply (%s)', async (stage) => {
+  it.each(['saved', 'saved apart', 'different id', 'different words'])('keeping a plain send through a lost reply (%s)', async (stage) => {
+    // (A gateway keeps what Murmur added beside your words, not in them.)
+    if (stage === 'saved apart') {
+      let offered = true
+      vi.stubGlobal('fetch', async (path: string) => {
+        if (path.endsWith('/recover')) return Response.json(offered ? { question: { key: 'k', row: 3, text: `${text}\n\n${along({ found: [], note: true })}`, submission: 'our-id' } } : {})
+        offered = false
+        return Response.json({ ok: true })
+      })
+    }
     const { id } = await opened(() => ({}))
     await recoverQuestion(id, 'default')
     const wire = gatewayWire(async (method, params) => {
@@ -239,7 +249,7 @@ describe('a draft after a cut', () => {
     await openChat(id, 'default')
     await recoverQuestion(id, 'default')
     expect(!!getChat(id)?.draft).toBe(stage === 'different id')
-    expect(durable()).toBe(stage !== 'saved')
+    expect(durable()).toBe(!stage.startsWith('saved'))
     expect(submits()).toHaveLength(1)
     expect(submits()[0].submission_id).toEqual(expect.any(String))
     expect(submits()[0]).not.toHaveProperty('truncate_before_row_id')

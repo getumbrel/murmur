@@ -10,7 +10,7 @@ import { createHermes } from '../../server/hermes.ts'
 import { KEPT_MS } from '../../server/proxy.ts'
 import { olderThan } from '../../shared/native-app.ts'
 import { BOT_CHAT } from '@/state/agents'
-import { GATEWAY, HERMES, MODEL, MURMUR, agentName, api, connect, fixed, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
+import { GATEWAY, HERMES, MODEL, MURMUR, agentName, api, connect, fixed, modelRequests, newChat, q, removeAgent, sleep, turn, type Socket } from './client'
 import { HERMES_PASSWORD, HERMES_USERNAME } from './harness'
 
 let socket: Socket
@@ -104,6 +104,26 @@ describe.runIf(GATEWAY)('Hermes still', () => {
     const { messages } = await api.get<{ messages: { content?: string }[] }>(`/api/sessions/${stored}/messages?${q(agent)}`)
     expect(messages[0].content).toContain('Shopping')
     expect(JSON.stringify(messages), fixed('Words a Stop drops')).not.toContain('And bring milk')
+  })
+
+  it('leaves out what it made of a picture, when what the agent reads is apart from your words', async () => {
+    // (For a model that can't see, Hermes has the picture put into words, whatever the agent's own model can do.)
+    await api.put(`/api/config?${q(agent)}`, { config: { agent: { image_input_mode: 'text' } } })
+    const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+    const read = async (apart: boolean) => {
+      const { runtime } = await newChat(socket, agent)
+      const { path } = await socket.raw<{ path: string }>('image.attach_bytes', { session_id: runtime, profile: agent, content_base64: dot, filename: 'dot.png' })
+      const from = socket.events.length
+      const words = 'What’s this?'
+      await socket.raw('prompt.submit', {
+        session_id: runtime, profile: agent, text: words, ...(apart && { api_text: `${words} And a note.` }), attachments: [{ path, mime: 'image/png' }],
+      })
+      await heard('message.complete', runtime, from)
+      const { messages } = (await modelRequests()).findLast((r) => r.body.tools?.length)!.body
+      return messages.findLast((m: { role: string }) => m.role === 'user').content as string
+    }
+    expect(await read(false)).toMatch(/image/i)
+    expect(await read(true), fixed('A picture beside a note')).toBe('What’s this? And a note.')
   })
 
   it('leaves a chat that’s open without an app its agent gets', async () => {
