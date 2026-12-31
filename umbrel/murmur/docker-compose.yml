@@ -10,7 +10,7 @@ services:
       PROXY_AUTH_WHITELIST: "/manifest.webmanifest,/favicon.svg,/icon.svg,/icon-192.png,/icon-512.png,/icon-maskable-512.png,/apple-touch-icon.png"
 
   web:
-    image: ghcr.io/getumbrel/murmur:v0.26.1@sha256:2ba0590a7b7905d6e713261ba783c393da13c901cd3c25e07fc400ea496ba04f
+    image: ghcr.io/getumbrel/murmur:v0.26.2@sha256:0560734228d2c7034d5b77373628f12d9d47346dc4986533fec5464525626d4d
     user: "1000:1000"
     init: true
     restart: on-failure
