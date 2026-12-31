@@ -220,5 +220,18 @@ export async function whenIdle<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * Hermes also takes a nudge for a moment after message.complete, until it lets the chat go. Waits for
+ * that, as its live chats say: a dashboard's list of all its chats doesn't tell which are running.
+ */
+export async function letGo(socket: Socket, runtime: string) {
+  for (let tries = 0; tries < 60; tries++) {
+    const { sessions } = await socket.request<{ sessions: { id: string; status: string }[] }>('session.active_list', { profile: 'default' })
+    if (!sessions.some((s) => s.id === runtime && s.status !== 'idle')) return
+    await sleep(250)
+  }
+  throw new Error(`Hermes still hasn’t let go of ${runtime}`)
+}
+
 /** A name for a throwaway agent, unique to this run. */
 export const agentName = (what: string) => `contract-${what}-${Date.now().toString(36)}`

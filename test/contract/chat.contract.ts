@@ -14,7 +14,7 @@ import { fetchChatRows } from '@/state/agents'
 import { askRead, isUnread, useSeen } from '@/state/seen'
 import { errandsOf, sentItems, wakeItems, wakeReason } from '@/features/chat/wake'
 import { limitLiftsAt, limitWait } from '@/features/chat/errors'
-import { agentName, api, connect, fixed, GATEWAY, HERMES, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
+import { agentName, api, connect, fixed, GATEWAY, HERMES, letGo, modelRequests, MURMUR, newChat, q, removeAgent, sleep, turn, UMBREL_IMAGE, whenIdle, type Socket } from './client'
 import type { GatewayEvent } from '@/hermes/gateway'
 import { recoveredQuestion, tookQuestion } from '@/state/ask-again'
 import { startMurmur } from './harness'
@@ -678,12 +678,7 @@ describe('a running turn', () => {
   it('turns away a nudge that comes once the reply is over, saving nothing of it', async () => {
     const { runtime, stored } = await newChat(socket)
     await turn(socket, runtime, 'Go [[say: Done]]')
-    // (Hermes lets the chat go a moment after the reply's end: until then a nudge is still taken.)
-    const running = async () =>
-      (await socket.request<{ sessions?: { id?: string; running?: boolean }[] }>('session.list', { profile: 'default', limit: 10, include_hidden: true })).sessions?.find(
-        (r) => r.id === stored,
-      )?.running === true
-    for (let i = 0; i < 40 && (await running()); i++) await sleep(250)
+    await letGo(socket, runtime)
     await expect(socket.request('session.steer', { session_id: runtime, text: 'Shorter please' })).resolves.toMatchObject({ status: 'rejected' })
     await sleep(1500)
     expect((await history(stored)).map((r) => r.content)).not.toContain('Shorter please')
@@ -694,13 +689,7 @@ describe('a running turn', () => {
   // (patch-umbrel-late-steer.py in hermes-agent-umbrel). One taken in must be answered before the next question.
   it.skipIf(!UMBREL_IMAGE)('answers a nudge as a reply wraps up, or turns it away, never keeping it for later', async () => {
     const { runtime, stored } = await newChat(socket)
-    const running = async () =>
-      (await socket.request<{ sessions?: { id?: string; running?: boolean }[] }>('session.list', { profile: 'default', limit: 10, include_hidden: true })).sessions?.find(
-        (r) => r.id === stored,
-      )?.running === true
-    const quiet = async () => {
-      for (let i = 0; i < 60 && (await running()); i++) await sleep(250)
-    }
+    const quiet = () => letGo(socket, runtime)
     const kept: number[] = []
     const expected: string[] = []
     const unknown: number[] = []
