@@ -2,10 +2,13 @@
 // public status probe, password sign-in, token refresh and socket tickets, at
 // its dashboard and at its Webapp.
 
+import http from 'node:http'
+import type net from 'node:net'
 import { describe, expect, it, vi } from 'vitest'
 import { createHermes, MIN_HERMES_VERSION, outdatedHermes } from '../../server/hermes.ts'
+import { createProxy } from '../../server/proxy.ts'
 import { HERMES_PASSWORD, HERMES_USERNAME } from './harness'
-import { api, HERMES, MURMUR } from './client'
+import { api, HERMES, MURMUR, UMBREL_IMAGE } from './client'
 
 describe('finding Hermes', () => {
   it('says what it is and whether it needs a sign-in, without one', async () => {
@@ -62,6 +65,27 @@ describe.each([['dashboard', HERMES.url], ['Webapp', HERMES.webapp]])('password 
     asked.mockRestore()
     expect(headers.authorization).not.toBe(`Bearer ${credential}`)
     expect((await fetch(`${url}/api/sessions?limit=1`, { headers })).ok).toBe(true)
+  })
+
+  // Safari and Firefox say with each socket where its page came from, and the Webapp asks a page of its own for more than a
+  // sign-in before it opens a plugin's: a call on ChatGPT, or an iPhone's microphone in any other.
+  it.each(['kanban/events', ...(UMBREL_IMAGE ? ['murmur-voice/hear?profile=default'] : [])])('opens a plugin’s socket for any browser: %s', async (path) => {
+    const proxy = createProxy(() => hermes)
+    const murmur = http.createServer().on('upgrade', (req, socket, head) => void proxy.proxyUpgrade(req, socket as net.Socket, head, new URL(req.url!, MURMUR), null))
+    await new Promise<void>((done) => murmur.listen(0, '127.0.0.1', done))
+    const opens = (headers: Record<string, string>) =>
+      new Promise<boolean>((done) => {
+        // (Node's own WebSocket, which takes headers.)
+        const ws = new WebSocket(`ws://127.0.0.1:${(murmur.address() as net.AddressInfo).port}/hermes/api/plugins/${path}`, { headers } as never)
+        ws.onopen = () => (ws.close(), done(true))
+        ws.onerror = () => done(false)
+      })
+    try {
+      expect(await opens({})).toBe(true)
+      expect(await opens({ 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'websocket', 'sec-fetch-dest': 'websocket' })).toBe(true)
+    } finally {
+      murmur.close()
+    }
   })
 })
 

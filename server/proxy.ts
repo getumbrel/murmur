@@ -15,6 +15,10 @@ import { noteIfRestart } from './restarts.ts'
 
 const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'])
 // Browser-side identity never reaches Hermes; Murmur speaks for the browser.
+// That includes where it says a page came from (Sec-Fetch-*, which Safari and
+// Firefox send with a socket too): Hermes's Webapp would take Murmur for a page
+// of its own and turn its plugins' sockets away, which a call on ChatGPT and an
+// iPhone's microphone in any other call need.
 // Forwarding headers go too: Hermes trusts them from loopback, and they would
 // let the browser pick the client address Hermes sees. And Hermes answers as it
 // is: Murmur does the compressing, smaller than the gzip Hermes 1.1 would send.
@@ -30,7 +34,7 @@ const STRIP = new Set([
   'x-murmur-address',
   'accept-encoding',
 ])
-const stripped = (key: string) => HOP_BY_HOP.has(key) || STRIP.has(key) || key.startsWith('x-forwarded-')
+const stripped = (key: string) => HOP_BY_HOP.has(key) || STRIP.has(key) || /^(x-forwarded|sec-fetch)-/.test(key)
 // Only server/anywhere.ts itself may send this header (MARK); never let Hermes spoof it.
 const ANYWHERE_MARK = 'murmur-anywhere'
 const ANYWHERE_MARK_LINE = /^murmur-anywhere\s*:/i
