@@ -218,7 +218,7 @@ const Command = ({ text, prose }: { text: string; prose?: boolean }) => (
 
 /** Words as they're said, and code as it's written. */
 const SAID = 'font-sans text-subhead leading-5 wrap-break-word text-ink'
-const CODE = 'font-mono text-footnote leading-5 tracking-normal wrap-anywhere text-ink'
+export const CODE = 'font-mono text-footnote leading-5 tracking-normal wrap-anywhere text-ink'
 
 const routineYes = (asked: RoutineApproval, picked: number) =>
   asked.kind === 'change' ? 'Change it' : asked.routines.length === 1 ? 'Set it up' : picked === 2 && asked.routines.length === 2 ? 'Set up both' : picked ? `Set up ${picked}` : 'Set up'
@@ -394,7 +394,7 @@ function FileRow({ file: { path, how, to } }: { file: FileChange }) {
 }
 
 /** What goes, struck through, above what comes, with what stays around them quiet. */
-const Change = ({ lines }: { lines: FileChange['lines'] }) =>
+export const Change = ({ lines }: { lines: FileChange['lines'] }) =>
   lines.map(({ is, text }, i) => (
     <Fragment key={i}>
       {i > 0 && '\n'}

@@ -13,7 +13,7 @@ import { editSkill, forgetSkill, isLearned, readSkill, readSkills, setSkillEnabl
 import { cancelConnect, connectApp, openSignIn, probeServer, reload, removeServer, useConnections, type AppServer } from '@/state/apps'
 import { addServer, isOwnServer, nameFor, reachOf, signInToServer } from '@/state/mcp-servers'
 import { UMBREL_KEY } from './fake-model'
-import { agentName, api, connect, GATEWAY, MODEL, MURMUR, newChat, q, removeAgent, turn, type Socket } from './client'
+import { agentName, allowSignIn, api, connect, GATEWAY, MODEL, newChat, q, removeAgent, turn, type Socket } from './client'
 
 const agent = 'default'
 const p = q(agent)
@@ -197,13 +197,6 @@ describe('MCP servers added by address', () => {
       expect(added).toMatchObject({ ok: false, problem: 'sign-in', name: expect.any(String) })
       return (added as { name: string }).name
     }
-    /** Whoever opens its page allows it there, and their browser goes where that sends it: back to Murmur. */
-    async function allow(url: string) {
-      const page = await fetch(url.replace(model(), MODEL.local), { redirect: 'manual' })
-      const back = page.headers.get('location')!
-      expect(back).toContain(`${MURMUR}/hermes/api/mcp/oauth/callback/`)
-      expect(await (await fetch(back)).text()).toContain('You’re signed in')
-    }
     const connected = (who: string, name: string) =>
       vi.waitFor(() => expect(connection(who, name)).toMatchObject({ phase: 'done', tools: [{ name: 'present' }] }), { timeout: 30_000, interval: 250 })
     const using = (name: string) =>
@@ -220,7 +213,7 @@ describe('MCP servers added by address', () => {
 
     let asked: Socket
     beforeAll(async () => {
-      vi.stubGlobal('open', (url: string) => (void allow(url), { closed: false }))
+      vi.stubGlobal('open', (url: string) => (void allowSignIn(url), { closed: false }))
       // (Hermes asks before calling a server it isn't told to trust.)
       asked = await connect((request) => (request.method === 'approval' ? { choice: 'once' } : undefined))
     })
@@ -265,7 +258,7 @@ describe('MCP servers added by address', () => {
       if (GATEWAY) await vi.waitFor(async () => expect(await tried()).toBe('mcp_servers_unavailable'), { timeout: 20_000, interval: 250 })
       const from = heard.length
       await rpc('prompt.submit', { session_id: busy, text: `Take your time [[slow: 500]] [[say: ${'and on '.repeat(20)}]]`, profile: agent })
-      await allow(page)
+      await allowSignIn(page)
       await connected(agent, canva.name)
       expect(over(busy, from)).toBe(false)
       await vi.waitFor(() => expect(over(busy, from)).toBe(true), { timeout: 60_000, interval: 50 })

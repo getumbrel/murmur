@@ -4,6 +4,9 @@
 // is takes it (shared/chat-wire.ts), as the app's are: the same expectations
 // hold of both kinds.
 
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { expect } from 'vitest'
 import { JsonRpcGatewayClient, type GatewayEvent } from '@/hermes/vendor/json-rpc-gateway'
 import type { ServerRequest } from '@/hermes/vendor/json-rpc-channel'
 import { chatModelOf, forDashboard, gatewayWire, type ChatModel, type GatewayWire, type Prompt } from '@shared/chat-wire.ts'
@@ -231,6 +234,26 @@ export async function letGo(socket: Socket, runtime: string) {
     await sleep(250)
   }
   throw new Error(`Hermes still hasn’t let go of ${runtime}`)
+}
+
+/** Whoever's sent to a stand-in's sign-in (fake-sign-in.ts) allows it, and their browser goes where that sends it: back to Murmur. */
+export async function allowSignIn(url: string) {
+  const page = await fetch(url.replace(MODEL.forHermes.replace(/\/v1$/, ''), MODEL.local), { redirect: 'manual' })
+  const back = page.headers.get('location')!
+  expect(back).toContain(`${MURMUR}/hermes/api/mcp/oauth/callback/`)
+  expect(await (await fetch(back)).text()).toContain('You’re signed in')
+}
+
+/** Whether Hermes has a Nous identity anywhere on disk: the main agent's auth.json, or the store all agents share. */
+export async function nousOnDisk() {
+  const script = [
+    'import json, os',
+    'auth = "/opt/data/auth.json"',
+    'store = json.load(open(auth)) if os.path.exists(auth) else {}',
+    'print(json.dumps({"auth": "nous" in (store.get("providers") or {}), "shared": os.path.exists("/opt/data/shared/nous_auth.json")}))',
+  ].join('\n')
+  const { stdout } = await promisify(execFile)('docker', ['exec', HERMES.container, 'python', '-c', script])
+  return JSON.parse(stdout) as { auth: boolean; shared: boolean }
 }
 
 /** A name for a throwaway agent, unique to this run. */

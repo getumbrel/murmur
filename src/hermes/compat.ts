@@ -8,7 +8,7 @@ import { rosterDetails, type RosterDetails } from './roster'
 import { agentIdOn, firstHermes, hermesIds, hermesOf } from './instance'
 
 /** JSON-RPC "method not found": a plugin this Hermes doesn't have, or something newer than it. */
-function isMissingMethod(error: unknown) {
+export function isMissingMethod(error: unknown) {
   return (error as { code?: number } | null)?.code === -32601
 }
 

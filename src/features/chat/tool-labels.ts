@@ -8,7 +8,8 @@ import { proposedRoutine } from '@shared/routines.ts'
 import { stepRule, type ToolCategory } from '@shared/steps.ts'
 import { peopleOf } from '@shared/mail-approval.ts'
 import { isSecret } from '@shared/approval-text.ts'
-import { connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
+import type { ConnectionOperationTarget } from '@/hermes/vendor/gateway-contract.generated'
+import { askedName, connectorTool, hostedAppFrom } from '@/state/hosted-apps-names'
 import { readMailResult } from '@/state/mail-chat'
 import { skillTitle } from '@/state/skill-names'
 import { appName, MARKS } from '@/features/apps/marks'
@@ -357,11 +358,12 @@ function routineLabel(a: Args): ToolLabel {
 
 /**
  * A step's label once its result is in, when that says more than the call did: an email read, by
- * its subject; a question the agent stopped waiting on, unanswered.
+ * its subject; a question the agent stopped waiting on, unanswered; an app that's really connected.
  */
 export function resultLabel(name: string, result: unknown): string | undefined {
   if (name === 'clarify') return unanswered(result) ? 'Asking you, no answer' : undefined
   if (proposedRoutine(name, result)) return 'Suggesting a routine'
+  if (name === 'manage_connections') return connectedLabel(result)
   if (name !== 'email_read') return undefined
   const read = readMailResult<{ subject?: unknown }>(result)
   return typeof read?.subject === 'string' && read.subject.trim() ? readingLabel(read.subject) : undefined
@@ -464,7 +466,7 @@ function connectorLabel(calls: { name: string }[]): ToolLabel | undefined {
   const actions = [...new Set(used.map((u) => u!.action).filter(Boolean))]
   const names = apps.map((app) => app.name)
   return {
-    label: `Using ${names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(' and ')}`,
+    label: `Using ${andMore(names)}`,
     category: 'app',
     detail: actions.length === 1 ? actions[0].charAt(0).toUpperCase() + actions[0].slice(1) : undefined,
     app: apps.length === 1 ? apps[0].icon : undefined,
@@ -487,17 +489,46 @@ function browserCodeLabel(a: Args, preview?: string): ToolLabel {
   return { label: step ? clip(step, 60) : 'Using the browser', category: 'browser', detail: to && domain(to), ...(page && { page }) }
 }
 
-/** manage_connections: the agent looking at, or connecting, apps through Nous. */
+/** "Slack and Notion", "Gmail and 3 more". */
+const andMore = (names: string[]) => (names.length > 2 ? `${names[0]} and ${names.length - 1} more` : names.join(' and '))
+
+/** What an agent asks of an app, by manage_connections' action: while it's yours to answer, and once it's so. */
+const APP_ASKS: Record<string, [ask: string, so: string]> = {
+  connect: ['Asking to connect', 'Connecting'],
+  reconnect: ['Asking to reconnect', 'Reconnecting'],
+  // With a new sign-in, or a new key.
+  authorize: ['Asking to reconnect', 'Reconnecting'],
+  install: ['Asking to add', 'Adding'],
+  enable: ['Asking to turn on', 'Turning on'],
+  disable: ['Asking to turn off', 'Turning off'],
+  remove: ['Asking to remove', 'Removing'],
+}
+
+/** manage_connections: the agent looking at the apps it has, or asking about some. */
 function connectionsLabel(a: Args): ToolLabel {
   const action = str(a.action)?.toLowerCase() ?? 'status'
-  const named = (Array.isArray(a.connectors) ? a.connectors : [])
-    .map((c) => (typeof c === 'string' ? c : typeof (c as { name?: unknown })?.name === 'string' ? (c as { name: string }).name : ''))
-    .filter(Boolean)
-  const one = named.length === 1 ? hostedAppFrom({ slug: named[0] }) : undefined
-  if (['connect', 'reconnect', 'authorize', 'install', 'enable'].includes(action))
-    return { label: one ? `Connecting ${one.name}` : 'Connecting apps', category: 'app', app: one?.icon }
-  if (action === 'display') return { label: 'Finding apps', category: 'app' }
-  return { label: 'Checking your apps', category: 'app' }
+  const [ask] = APP_ASKS[action] ?? []
+  if (!ask) return { label: action === 'display' ? 'Finding apps' : 'Checking your apps', category: 'app' }
+  const asked = (Array.isArray(a.connectors) ? a.connectors : [])
+    .map((c: string | { name?: unknown; mcp?: unknown }) => (typeof c === 'string' ? { name: c } : { name: str(c?.name), server: !!c?.mcp }))
+    .flatMap(({ name, server }) => (name ? [{ name, kind: server ? ('mcp' as const) : ('connector' as const) }] : []))
+  const one = asked.length === 1 ? asked[0] : undefined
+  return {
+    label: `${ask} ${andMore(asked.map(askedName)) || 'apps'}`,
+    category: 'app',
+    // (A server's name can be anyone's: it doesn't wear a brand's mark for it here.)
+    app: one?.kind === 'connector' ? hostedAppFrom({ slug: one.name }).icon : undefined,
+  }
+}
+
+/** What came of asking: only what Hermes says is so. Turned down, or not working, it's only something it asked. */
+function connectedLabel(result: unknown) {
+  const targets = readMailResult<{ targets?: ConnectionOperationTarget[] }>(result)?.targets
+  const so = Array.isArray(targets) ? targets.filter((t) => t?.state === 'connected' && !!t.name) : []
+  if (!so.length) return undefined
+  const [{ action, update }] = so
+  const did = action === 'install' && update ? 'Changing' : APP_ASKS[action]?.[1]
+  return did && `${did} ${andMore(so.map(askedName))}`
 }
 
 /**
@@ -572,6 +603,8 @@ const PAST: Record<string, string> = {
   Following: 'Followed',
   Drafting: 'Drafted',
   Connecting: 'Connected',
+  Reconnecting: 'Reconnected',
+  Turning: 'Turned',
   Finding: 'Found',
   Naming: 'Named',
   Tidying: 'Tidied',
@@ -593,8 +626,8 @@ export function pastLabel(label: string) {
 /** How a run of the same kind of step reads afterwards: one, or `n` of them. */
 type Done = { key: string; one: string; many?: (n: number) => string }
 
-/** What an agent did with a routine other than set it up, by the step's label: one tool does all of it. */
-const ROUTINE_DONE: Record<string, Done> = {
+/** What an agent did with a routine other than set it up, or about its apps, by the step's label: one tool does all of it. */
+const DONE_BY_LABEL: Record<string, Done> = {
   // Only suggested: your yes on its card sets it up.
   'Suggesting a routine': { key: 'suggested', one: 'Suggested a routine', many: (n) => `Suggested ${n} routines` },
   'Looking at its routines': { key: 'routines', one: 'Looked at its routines' },
@@ -602,10 +635,13 @@ const ROUTINE_DONE: Record<string, Done> = {
   'Removing a routine': { key: 'routine-removed', one: 'Removed a routine', many: (n) => `Removed ${n} routines` },
   'Running a routine': { key: 'routine-run', one: 'Ran a routine', many: (n) => `Ran ${n} routines` },
   'Stopping a routine': { key: 'routine-stopped', one: 'Stopped a routine', many: (n) => `Stopped ${n} routines` },
+  'Checking your apps': { key: 'connections', one: 'Checked your apps' },
+  'Finding apps': { key: 'connections', one: 'Checked your apps' },
 }
 
-/** What a step counts as among the others (didSummary): its tool, or what it did with a routine. */
-export const stepKind = (step: { name: string; label: string }) => (Object.hasOwn(ROUTINE_DONE, step.label) ? step.label : step.name)
+/** What a step counts as among the others (didSummary): its tool, or what it did with a routine or an app. */
+export const stepKind = (step: { name: string; label: string }) =>
+  step.name === 'manage_connections' || Object.hasOwn(DONE_BY_LABEL, step.label) ? step.label : step.name
 
 const DONE: Record<string, Done> = {
   web_search: { key: 'search', one: 'Searched the web' },
@@ -641,7 +677,6 @@ const DONE: Record<string, Done> = {
   email_read: { key: 'mail-read', one: 'Read an email', many: (n) => `Read ${n} emails` },
   email_draft: { key: 'mail-draft', one: 'Drafted an email', many: (n) => `Drafted ${n} emails` },
   email_send: { key: 'mail-send', one: 'Sent an email', many: (n) => `Sent ${n} emails` },
-  manage_connections: { key: 'connections', one: 'Checked your apps' },
 }
 
 const DONE_PREFIXES: [string, Done][] = [
@@ -668,8 +703,10 @@ export function didSummary(names: string[]): string | undefined {
     const done =
       (viaNous && { key: `nous:${viaNous.slug}`, one: `Used ${viaNous.name}` }) ??
       (machine ? MACHINE : undefined) ??
-      ROUTINE_DONE[name] ??
+      DONE_BY_LABEL[name] ??
       DONE[name] ??
+      // What it did with an app is its label (stepKind): a tool's name has no spaces.
+      (name.includes(' ') ? { key: name, one: pastLabel(name) } : undefined) ??
       DONE_PREFIXES.find(([p]) => name.startsWith(p))?.[1] ??
       (server ? { key: `mcp:${server}`, one: `Used ${serverName(server)}` } : OTHER)
     const g = groups.get(done.key)

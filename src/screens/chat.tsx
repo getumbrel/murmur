@@ -1316,7 +1316,7 @@ function ChatView({ agentId, chatId, projectId }: ChatProps) {
                       onStop={() => id && void stopRunning(id).catch(() => toast.error('Couldn’t stop that. Try again.'))}
                     />
                     {!!chat?.asOf && (away || chat.stalled) && <LastSeen at={chat.asOf} />}
-                    {agent && <ChatConnectCard runtimeId={chat?.runtimeId} agent={agent} />}
+                    {agent && <ChatConnectCard chatId={id} runtimeId={chat?.runtimeId} agent={agent} />}
                     {umbrelKey.above(text)}
                     {project && agent && <Together key={id} project={project} agent={agent} text={text} take={takeText} />}
                   </>

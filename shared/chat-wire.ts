@@ -267,7 +267,7 @@ const PROFILED = new Set([
   'session.control.read', 'prompt.submit', 'prompt.btw', 'prompt.background', 'approval.respond',
   'clarify.respond', 'approval.pending', 'config.set', 'config.get', 'image.attach_bytes', 'file.attach',
   'message.react', 'process.list', 'process.kill', 'process.stop', 'subagent.list', 'subagent.tail', 'subagent.interrupt',
-  'slash.exec', 'command.dispatch', 'reload.mcp', 'connectors.connect', 'connection.respond',
+  'slash.exec', 'command.dispatch', 'reload.mcp', 'connectors.connect', 'connection.respond', 'connection.sign_in',
 ])
 
 /** How long the agents' names are taken as they were. */

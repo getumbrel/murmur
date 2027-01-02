@@ -215,7 +215,7 @@ export type Connection = {
 
 type Store = Record<string, Connection>
 export const useConnections = create<Store>(() => ({}))
-const keyOf = (profile: string, app: string) => `${profile}\n${app}`
+export const keyOf = (profile: string, app: string) => `${profile}\n${app}`
 const patch = (key: string, next: Connection | null) =>
   useConnections.setState((all) => {
     const copy = { ...all }
@@ -230,6 +230,19 @@ export const useConnection = (profile: string, app: string | undefined) =>
 /** Whether an app is still being connected. */
 export const isBusy = (phase: string | undefined) => phase === 'adding' || phase === 'signing-in' || phase === 'blocked'
 
+/** How a connection under way turns out, once it has. Nothing when it's called off. */
+export function connectionOver(profile: string, app: string) {
+  const now = () => useConnections.getState()[keyOf(profile, app)]
+  return new Promise<Connection | undefined>((resolve) => {
+    if (!isBusy(now()?.phase)) return resolve(now())
+    const stop = useConnections.subscribe(() => {
+      if (isBusy(now()?.phase)) return
+      stop()
+      resolve(now())
+    })
+  })
+}
+
 /** Whether anything is being connected on a Hermes. Once nothing is, its tests go on. */
 const signingIn = (hermes: string | null) =>
   Object.entries(useConnections.getState()).some(([key, c]) => isBusy(c.phase) && hermesOf(key.split('\n')[0]) === hermes)
@@ -242,6 +255,13 @@ useConnections.subscribe(() => void next())
  */
 export const returnUrl = (origin: string, app: string, hermes: string | null = firstHermes()) =>
   `${origin}/hermes/api/mcp/oauth/callback/${path(app)}${hermes && hermes !== firstHermes() ? `?hermes=${encodeURIComponent(hermes)}` : ''}`
+
+/** Has an app the agent has send the browser back to Murmur, once it's signed in to. Where that is. */
+export async function returnHere(profile: string, app: string) {
+  const redirect_uri = returnUrl(location.origin, app, hermesOf(profile))
+  await twice(() => api.put(`/api/config?${q(profile)}`, { config: { mcp_servers: { [app]: { oauth: { redirect_uri } } } }, profile }))
+  return redirect_uri
+}
 
 /** Whether what went wrong is where the app would send the browser back to. (An https address it mentions isn't.) */
 export const wantsHttps = (raw: string) => /redirect.?uri|\bhttps\b(?!:\/\/)/i.test(raw)
@@ -262,8 +282,9 @@ export const secureHere = () => location.protocol === 'https:' || /^(localhost|1
 
 /**
  * A tab opened in the tap itself, since browsers block ones opened later. It
- * says "Opening Notion…" until the sign-in is ready. The desktop app opens
- * sign-ins in the person's browser instead, so there's none.
+ * says "Opening Notion…" until the sign-in is ready, and after a while that it's
+ * still on its way. The desktop app opens sign-ins in the person's browser
+ * instead, so there's none.
  */
 export function openSignInTab(name: string): Window | null {
   if (isDesktop) return null
@@ -273,10 +294,14 @@ export function openSignInTab(name: string): Window | null {
     tab.opener = null
     const doc = tab.document
     doc.title = name
+    // (A page without this is laid out for a desktop, and its words are tiny on a phone.)
+    doc.head.append(Object.assign(doc.createElement('meta'), { name: 'viewport', content: 'width=device-width, initial-scale=1' }))
     doc.documentElement.style.colorScheme = 'light dark'
     doc.body.style.cssText =
-      'margin:0;height:100vh;display:grid;place-items:center;font:15px -apple-system,system-ui,sans-serif;color:GrayText;background:Canvas'
-    doc.body.textContent = `Opening ${name}…`
+      'margin:0;height:100dvh;display:grid;place-content:center;gap:4px;text-align:center;font:15px/1.4 -apple-system,system-ui,sans-serif;color:GrayText;background:Canvas'
+    const say = (words: string) => doc.body.appendChild(Object.assign(doc.createElement('div'), { textContent: words }))
+    say(`Opening ${name}…`)
+    say('This can take a few more seconds.').animate({ opacity: [0, 1] }, { delay: 4000, duration: 400, fill: 'both' })
   } catch {
     // It still opens the sign-in.
   }
@@ -297,22 +322,37 @@ export function showSignIn(url: string, tab?: Window | null) {
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** A sign-in just called off isn't over until Hermes has tried its server three more times: eight seconds, and what the server takes. How often that's asked about, and how many times. */
+const WINDS_DOWN = { every: 1200, times: 12 }
+
 const startSignIn = (profile: string, app: string) =>
   inLine(
     profile,
     async () => {
-      // One just called off holds its place until Hermes has tried its server three more times: eight seconds, and what the server takes.
       for (let i = 0; ; i++) {
         try {
           return await twice(() => api.post<Flow>(`/api/mcp/servers/${path(app)}/auth?${q(profile)}`))
         } catch (e) {
-          if (!(e instanceof HermesError && e.status === 409 && /in progress/i.test(e.message)) || i >= 12) throw e
-          await wait(1200)
+          if (!(e instanceof HermesError && e.status === 409 && /in progress/i.test(e.message)) || i >= WINDS_DOWN.times) throw e
+          await wait(WINDS_DOWN.every)
         }
       }
     },
     true,
   )
+
+/**
+ * Waits for Hermes to put back the sign-in an app had before one Hermes began in a chat, which until 1.1.2 it does as
+ * that one winds down: over any made meanwhile. Where there was none, nothing shows when that is, so it takes as long as it can.
+ */
+export async function signInBack(profile: string, app: string) {
+  type Listed = { servers: { name: string; oauth_tokens_present?: boolean | null }[] }
+  for (let i = 0; i < WINDS_DOWN.times; i++) {
+    const { servers } = await rpc<Listed>('mcp.servers.list', { profile }).catch((): Listed => ({ servers: [] }))
+    if (servers.some((s) => s.name === app && s.oauth_tokens_present)) return
+    await wait(WINDS_DOWN.every)
+  }
+}
 
 /** Adds a server to the agent's list. When Hermes hangs up on that, the list says whether it did. */
 export async function saveServer(profile: string, server: { name: string; url: string; auth?: string; bearer_token?: string }) {
@@ -412,13 +452,14 @@ export function refresh(qc: QueryClient, profile: string) {
  * Connects an app to an agent: adds it (with `env`, for the few that ask for
  * something) and, for one that's signed into, starts the sign-in in `tab`.
  * Progress is in useConnection. If it doesn't work out, an app added here is
- * taken away again, so nothing half-connected stays behind.
+ * taken away again, so nothing half-connected stays behind. `ready`: what has
+ * to be over first.
  */
 export async function connectApp(
   qc: QueryClient,
   profile: string,
   app: CatalogApp,
-  { name, tab, env, added: had }: { name: string; tab?: Window | null; env?: Record<string, string>; added: boolean },
+  { name, tab, env, added: had, ready }: { name: string; tab?: Window | null; env?: Record<string, string>; added: boolean; ready?: Promise<unknown> },
 ) {
   const key = keyOf(profile, app.name)
   const left = letGo(profile, app.name)
@@ -426,6 +467,7 @@ export async function connectApp(
   await left
   let added = false
   try {
+    await ready
     if (!had) added = await addApp(profile, app, env)
     if (app.auth_type !== 'oauth') {
       tab?.close()
@@ -455,8 +497,7 @@ export async function signIn(
 ) {
   const key = keyOf(profile, app)
   patch(key, { phase: 'adding' })
-  const config = { mcp_servers: { [app]: { oauth: { redirect_uri: returnUrl(location.origin, app, hermesOf(profile)) } } } }
-  await twice(() => api.put(`/api/config?${q(profile)}`, { config, profile }))
+  await returnHere(profile, app)
   const { status, authorization_url: url, flow_id: flowId, error } = await startSignIn(profile, app)
   lastSignIn.set(profile, { ...lastSignIn.get(profile), [app]: flowId })
   // Any server can say where its sign-in is: only a web page is opened from here.

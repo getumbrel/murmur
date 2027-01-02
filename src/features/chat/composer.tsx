@@ -370,8 +370,14 @@ export function Composer({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className={cn('px-3 sm:px-6 sm:pb-6', keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]')}>
-        <div className="relative">
+      <div
+        className={cn(
+          // All of it fits under the header: a card standing on the message box (link-card.tsx) that needs more room than there is scrolls.
+          'flex max-h-[calc(100dvh-var(--keyboard,0px)-env(safe-area-inset-top)-var(--titlebar-h,3.5rem)-var(--header-hangs,0px)-0.5rem)] flex-col px-3 sm:px-6 sm:pb-6',
+          keyboard ? 'pb-3' : 'pb-[max(env(safe-area-inset-bottom),12px)]',
+        )}
+      >
+        <div className="relative flex min-h-0 flex-col justify-end">
           {commands && <span role="status" className="sr-only">{!plus.open && palette.open ? 'Commands available' : ''}</span>}
           {commands && !plus.open && <CommandPalette state={palette} id={paletteId} />}
           {above?.(text)}

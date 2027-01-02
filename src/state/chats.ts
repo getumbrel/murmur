@@ -12,7 +12,7 @@ import { noteRestart, openedSince } from '@/hermes/restarts'
 import { membership, requestId, type GatewayWire } from '@shared/chat-wire.ts'
 import { api, HermesError, on } from '@/hermes/rest'
 import { attachmentsDir, fitPhoto, isPhoto, upload } from '@/features/media/upload'
-import { restoreChatConnect } from '@/state/hosted-apps-chat'
+import { restoreChatConnect, talkPastConnect } from '@/state/hosted-apps-chat'
 import type { ConnectionRequestPayload } from '@/hermes/vendor/gateway-contract.generated'
 import { cardUsedOn, withAnswered, withCardUsed } from '@/features/chat/answered'
 import { foundSubjects, readingLabel, resultLabel, toolLabel, tookFor } from '@/features/chat/tool-labels'
@@ -1383,7 +1383,7 @@ async function resume(id: string, first: boolean) {
   // it heard there. On another one (Hermes let that one go while no page was on it), nothing is.
   const anew = res.session_id !== chat.runtimeId
   bindRuntime(id, res.session_id)
-  restoreChatConnect(res.session_id, res.pending_connection)
+  restoreChatConnect(res.session_id, res.pending_connection, { was: chat.runtimeId, since })
   const key = runtimeKey(res.session_id, hermesOf(chat.profile))
   const heard = early.get(key)
   early.delete(key)
@@ -2157,6 +2157,7 @@ async function deliver(
           const verdict = res?.voice_stopped || res?.status === 'queued' ? 'queued'
             : redirect && res?.status === 'redirected' ? 'redirected'
             : res?.status === 'rejected' || (soft && redirect && res?.refused) ? 'rejected' : 'unknown'
+          if (verdict === 'queued') talkPastConnect(getChat(id)?.runtimeId)
           // A dashboard that keeps the chats streams straight through the change,
           // with no second first step. Keep the earlier words until its rows arrive.
           if (verdict === 'redirected' && res.execution_generation == null && current()) {
@@ -2250,6 +2251,7 @@ async function deliver(
       asked.set(id, Date.now())
       taking(id, itemId, res, went)
       company.taken(getChat(id)!)
+      talkPastConnect(getChat(id)?.runtimeId)
     }
     unsent.delete(itemId)
     release(chat, [itemId])
@@ -4380,6 +4382,14 @@ function underWay(id: string, items: ChatItem[] = []): ToolCall[] {
     i.kind === 'tool' && i.status === 'running' && i.callId && !calls?.has(i.callId) ? [{ name: i.name, args: given.get(i.id) }] : [],
   )
   return [...(calls?.values() ?? []), ...before]
+}
+
+/** What one of a chat's tool calls was given: heard as it started, or read from the chat's history while it's still under way. */
+export function callGiven(id: string, callId: string) {
+  const heard = runningCalls.get(id)?.get(callId)
+  if (heard) return givenIn(viaToolCall(heard.name, heard.args)[0].args)
+  const step = getChat(id)?.items.find((i) => i.kind === 'tool' && i.callId === callId)
+  return step && given.get(step.id)
 }
 
 /**

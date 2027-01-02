@@ -195,10 +195,43 @@ describe('apps through Nous', () => {
     expect(didSummary(['connectors__slack__SEND_MESSAGE'])).toBe('Used Slack')
   })
 
-  it('say what the agent is doing about connecting them', () => {
-    expect(toolLabel('manage_connections', { action: 'connect', connectors: ['slack'] })).toMatchObject({ label: 'Connecting Slack', app: 'slack' })
+  it('say what the agent asks about them', () => {
+    const asks = (action: string, ...connectors: unknown[]) => toolLabel('manage_connections', { action, connectors })
+    expect(asks('connect', 'slack')).toEqual({ label: 'Asking to connect Slack', category: 'app', app: 'slack' })
+    expect(asks('reconnect', { name: 'gmail' }, { name: 'slack' }).label).toBe('Asking to reconnect Gmail and Slack')
+    expect(asks('connect', 'gmail', 'slack', 'asana').label).toBe('Asking to connect Gmail and 2 more')
+    // One of its own is called what the agent calls it, and wears no brand's mark for it.
+    expect(asks('install', { name: 'my-notes', mcp: true, command: 'notes-mcp' })).toEqual({ label: 'Asking to add My Notes', category: 'app', app: undefined })
+    expect(['enable', 'disable', 'remove', 'authorize'].map((action) => asks(action, { name: 'notes', mcp: true }).label)).toEqual([
+      'Asking to turn on Notes', 'Asking to turn off Notes', 'Asking to remove Notes', 'Asking to reconnect Notes',
+    ])
     expect(toolLabel('manage_connections', {}).label).toBe('Checking your apps')
     expect(toolLabel('manage_connections', { action: 'display' }).label).toBe('Finding apps')
+  })
+
+  it('say they did only once Hermes says it’s so', () => {
+    const came = (...targets: object[]) => resultLabel('manage_connections', { status: 'settled', targets })
+    const notes = { name: 'notes', kind: 'mcp', action: 'install' }
+    expect(came({ ...notes, state: 'skipped' })).toBeUndefined()
+    expect(came({ ...notes, state: 'not_connected', detail: 'Connection closed' })).toBeUndefined()
+    expect(pastLabel(toolLabel('manage_connections', { action: 'install', connectors: [notes] }).label)).toBe('Asked to add Notes')
+    expect(pastLabel(came({ ...notes, state: 'connected' })!)).toBe('Added Notes')
+    expect(pastLabel(came({ ...notes, state: 'connected', update: true })!)).toBe('Changed Notes')
+    expect(pastLabel(came({ ...notes, action: 'disable', state: 'connected', disabled: true })!)).toBe('Turned off Notes')
+    expect(pastLabel(came({ ...notes, action: 'remove', state: 'connected', removed: true })!)).toBe('Removed Notes')
+    expect(pastLabel(came({ ...notes, action: 'authorize', state: 'connected', update: true })!)).toBe('Reconnected Notes')
+    // As much of it as there is, from a chat read again too.
+    const slack = { name: 'slack', kind: 'connector', action: 'connect', state: 'connected' }
+    expect(came(slack, { ...slack, name: 'gmail', state: 'skipped' })).toBe('Connecting Slack')
+    expect(resultLabel('manage_connections', JSON.stringify({ targets: [slack] }))).toBe('Connecting Slack')
+    expect(resultLabel('manage_connections', { connectors: [{ connector: 'slack', connected: true }] })).toBeUndefined()
+  })
+
+  it('say so among other steps too', () => {
+    const did = (...labels: string[]) => didSummary(labels.map((label) => stepKind({ name: 'manage_connections', label })))
+    expect(did('Checking your apps', 'Finding apps')).toBe('Checked your apps')
+    expect(did('Checking your apps', 'Adding Notes')).toBe('Checked your apps and added Notes')
+    expect(did('Asking to add Notes')).toBe('Asked to add Notes')
   })
 })
 

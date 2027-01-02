@@ -12,8 +12,6 @@
 // that it's unavailable: the catalog test checks that answer is the one Murmur
 // reads as "unreachable", then skips the rest. CI is online, so there it runs.
 
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { startGateway, stopGateway } from '@/hermes/gateway'
 import { composeSoul, createAgent } from '@/state/agents'
@@ -22,9 +20,8 @@ import { arrangeApps, readHostedAccounts, readHostedCatalog, reasonOf } from '@/
 import { CONSENT_KEY, forgetHostedConsent, hostedConsent, recordHostedConsent } from '@/state/hosted-apps-consent'
 import { allowHostedApps, hideDesktopToolsets } from '@/state/toolsets'
 import { HOSTED_TOOLSET } from '../../shared/toolsets.ts'
-import { GATEWAY, HERMES, agentName, api, connect, modelRequests, newChat, q, removeAgent, turn, type Socket } from './client'
+import { GATEWAY, agentName, api, connect, modelRequests, newChat, nousOnDisk, q, removeAgent, turn, type Socket } from './client'
 
-const run = promisify(execFile)
 const ACCOUNT = { type: 'account' }
 const SLUG = /^[a-z0-9][a-z0-9_-]*$/
 
@@ -41,18 +38,6 @@ afterAll(async () => {
   socket?.close()
   stopGateway()
 })
-
-/** Whether Hermes has a Nous identity anywhere on disk: the main agent's auth.json, or the store all agents share. */
-async function nousOnDisk() {
-  const script = [
-    'import json, os',
-    'auth = "/opt/data/auth.json"',
-    'store = json.load(open(auth)) if os.path.exists(auth) else {}',
-    'print(json.dumps({"auth": "nous" in (store.get("providers") or {}), "shared": os.path.exists("/opt/data/shared/nous_auth.json")}))',
-  ].join('\n')
-  const { stdout } = await run('docker', ['exec', HERMES.container, 'python', '-c', script])
-  return JSON.parse(stdout) as { auth: boolean; shared: boolean }
-}
 
 /** How long `call` takes, in ms, and what it answered. */
 async function timed<T>(call: () => Promise<T>) {

@@ -2,8 +2,8 @@
 // (state/hosted-apps.ts), apart from Hermes: each app's name, mark, what it's
 // for, and the agent's tools for it. Pure, so chat labels can use it anywhere.
 
-import type { ConnectorCatalogRow } from '@/hermes/vendor/gateway-contract.generated'
-import { MARKS } from '@/features/apps/marks'
+import type { ConnectionOperationTarget, ConnectorCatalogRow } from '@/hermes/vendor/gateway-contract.generated'
+import { appName, MARKS } from '@/features/apps/marks'
 
 export type HostedApp = {
   /** Nous's name for it, which every call uses ("slack", "granola_mcp"). */
@@ -113,6 +113,10 @@ export function hostedAppFrom(row: Pick<ConnectorCatalogRow, 'slug'> & Partial<C
     everyday: !FOR_DEVELOPERS.has(slug) && EVERYDAY_CATEGORIES.has(row.category ?? ''),
   }
 }
+
+/** What one an agent asks to connect is called: an app through Nous as its maker writes it, a server by the agent's name for it. */
+export const askedName = ({ name, kind }: Pick<ConnectionOperationTarget, 'name' | 'kind'>) =>
+  kind === 'connector' ? hostedAppFrom({ slug: name }).name : appName(name)
 
 /**
  * A tool of an app connected through Nous, as Hermes names it for the agent

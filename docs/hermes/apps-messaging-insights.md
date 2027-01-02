@@ -309,7 +309,8 @@ hook records a person's yes for that exact message (a digest of from, to, cc, bc
 Nous's catalog that Hermes can't connect itself), connected rows with "· via Nous", and a card above the composer
 when an agent asks to connect one mid-chat (`src/features/apps/hosted.tsx`, `src/features/chat/connect-card.tsx`;
 state in `src/state/hosted-apps.ts`, `hosted-apps-consent.ts`, `hosted-apps-chat.ts`).
-`test/contract/hosted-apps.contract.ts` checks what can be checked without making a Nous account.
+`test/contract/hosted-apps.contract.ts` checks what can be checked without making a Nous account, and
+`connect-cards.contract.ts` what an agent asks about servers of its own.
 
 These are Hermes's built-in hosted connectors: Nous Research runs each app's sign-in and calls the app for the
 agent (Composio behind it), so the app's data passes through their servers. An app Hermes's own catalog has
@@ -327,8 +328,8 @@ Drive will appear here by themselves when Nous carries them.
 | Cancel | `connection.respond {owner, op_id, result:{settled_by:'continue'}}`, then `connectors.accounts.remove` of the half-made account |
 | Sign in again | `connectors.connect {…, reconnect:true, connection_id}` |
 | Disconnect | `connectors.accounts.remove {profile:'default', connection_id}` (`CONNECTION_NOT_FOUND` counts as done) |
-| An agent asks in a chat | `connection.request` / `connection.update` with owner `{type:'session'}` → the card; `connectors.connect {owner:{type:'session', session_id}, connectors:[name]}` for a fresh link, `connection.respond` for Not now and Done; `session.resume` → `pending_connection` |
-| In chat steps | `manage_connections` ("Connecting Slack", "Checking your apps"); a Nous app's own tools arrive as `tool_call` with `args.calls[].name = connectors__<slug>__<ACTION>` ("Using Slack", with its mark) |
+| An agent asks in a chat | `connection.request` / `connection.update` with owner `{type:'session'}` → the card; `connectors.connect {owner:{type:'session', session_id}, connectors:[name]}` for a fresh link, `connection.respond {owner, op_id, result:{targets:[{name, status, env}], settled_by}}` for a yes (`approved`), Not now (`skipped`) and Done (`continue`); `session.resume` → `pending_connection` |
+| In chat steps | `manage_connections` ("Asking to connect Slack", and "Connected Slack" only once its result says so; "Checking your apps"); a Nous app's own tools arrive as `tool_call` with `args.calls[].name = connectors__<slug>__<ACTION>` ("Using Slack", with its mark) |
 
 **The first connect makes an account at Nous** (a guest identity for this Hermes, made without a sign-in), so
 Murmur asks first: the path (the app → Nous Research → the agent), one sentence, "How Nous handles your data"
@@ -351,8 +352,17 @@ so an agent reached over Telegram or a routine first can't make one either.
 - **Agreeing turns `connections` back on for every agent**, because Hermes only lets an agent reach Nous's apps
   (through `tool_search` and `tool_call`) while `manage_connections` is among its tools. A Hermes that already has
   an identity counts as agreed for the toolset; the question still shows on the first connect from Murmur.
-- **In a desktop-source chat Hermes holds the turn up to 300 s for an answer** to an agent's connect: the card
-  above the composer answers it. A card for one of Hermes's own apps (`kind: 'mcp'`) points to the Apps sheet.
+- **In a desktop-source chat Hermes holds the turn up to 600 s for an answer** to what an agent asks: the card
+  above the composer answers it. A message sent meanwhile waits behind it, so sending one settles it (`continue`).
+- **A server of the agent's own** (`kind: 'mcp'`) comes on the same card: `action` is `install` (with `update: true`
+  for one it has by that name), `enable`, `disable`, `remove` or `authorize`; 1.0.0 has only `enable` and
+  `authorize`. Hermes runs, reaches and saves nothing before `approved`. `launch` is what that's a yes to: the whole
+  command or address, each secret in it as `***`, and the names of what it sets. `required_env` is the keys to send
+  as `env`. An address has to be https, or on Hermes's own computer. That one takes a sign-in (`auth: 'oauth'`) is
+  only in the agent's call, where a Hermes whose dashboard keeps the chats shows it as `[REDACTED]`.
+- **Hermes's own sign-in to a server comes back to the computer it's on**, unless the server is saved with an
+  `oauth.redirect_uri`. From 1.1.2 `connection.sign_in {owner, op_id, name}` makes a new link on the card's
+  operation, which goes by that. How Murmur gets by is in [`workarounds.md`](workarounds.md).
 - **Unverified without a Nous account** (making one is off limits in tests): the real sign-in, what an account's
   `label` holds, and Nous's finished page, which may try to open `hermes-desktop://` because Hermes marks these
   requests as from a desktop app (Murmur closes the tab as soon as Hermes sees the account).
