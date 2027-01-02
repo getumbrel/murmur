@@ -704,7 +704,8 @@ async function heard(wav: Blob, mine: number) {
   set({ phase: 'transcribing' })
   let text = ''
   try {
-    const res = await api.post<{ transcript?: string }>(`/api/audio/transcribe?profile=${encodeURIComponent(profile)}`, {
+    // (A conversation: from 1.1.3 Hermes hears whether anyone spoke before it makes words of a noise.)
+    const res = await api.post<{ transcript?: string }>(`/api/audio/transcribe?profile=${encodeURIComponent(profile)}&purpose=conversation`, {
       data_url: await dataUrl(wav),
       mime_type: wav.type.split(';')[0] || 'audio/wav',
     })

@@ -138,7 +138,7 @@ describe.runIf(GATEWAY)('Hermes still', () => {
   })
 
   // (A dashboard that keeps its chats doesn't while it's connected to an app for any of them.)
-  it('ends a sign-in that’s open when it checks another app', async () => {
+  it.runIf(olderThan(HERMES.version, '1.1.3'))('ends a sign-in that’s open when it checks another app', async () => {
     await api.post('/api/mcp/servers', { name: 'signed-in', url: `${at}/signin/mcp`, profile: agent })
     await api.post('/api/mcp/servers', { name: 'other', url: `${at}/mcp/cards`, profile: agent })
     const oauth = { redirect_uri: `${MURMUR}/hermes/api/mcp/oauth/callback/signed-in` }
@@ -151,7 +151,7 @@ describe.runIf(GATEWAY)('Hermes still', () => {
   })
 })
 
-describe.skipIf(GATEWAY)('A Hermes whose dashboard keeps its chats still', () => {
+describe.runIf(!GATEWAY && olderThan(HERMES.version, '1.1.3'))('A Hermes whose dashboard keeps its chats still', () => {
   it('drops a model picked while it’s getting a new chat’s agent ready', async () => {
     const { provider } = await api.get<{ provider: string }>('/api/model/info')
     const on: (string | undefined)[] = []

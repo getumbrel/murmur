@@ -16,8 +16,14 @@ it('is what each Hermes asks about, word for word', () => {
     expect(terminalRules(version)!.size).toBe(145)
     expect(sum(version)).toBe('a383f867662df4119ddf45fd156e53aab251140baf477adcd5808a95997bc7df')
   }
+  expect(terminalRules('1.1.3')!.size).toBe(149)
+  expect(sum('1.1.3')).toBe('26abd3706b3f813ba3cb95053fc53099561e87c5db01582499ab88f6ad940a46')
+})
+
+it('has erasing a disk opened in Murmur first', () => {
+  for (const rule of ['wipe raw block device', 'format raw block device']) expect(terminalRules('1.1.3')!.has(rule)).toBe(false)
 })
 
 it('says nothing of a Hermes it wasn’t read for', () => {
-  for (const version of [undefined, '', '0.23.6', '1.1.3', '1.1.2+canary']) expect(terminalRules(version)).toBeUndefined()
+  for (const version of [undefined, '', '0.23.6', '1.1.4', '1.1.3+canary']) expect(terminalRules(version)).toBeUndefined()
 })

@@ -65,7 +65,7 @@ it('is taken back with all its steps, for a page opened later too', async () => 
   const stored = await chatWith([HELLO, LONG])
   expect(await undo(stored)).toBe(LONG)
   expect(shown(stored)).toEqual([HELLO, 'Hi'])
-  expect((await saved(stored)).some(stepSetAside), fixed('What Undo leaves behind')).toBe(true)
+  if (olderThan(HERMES.version, '1.1.3')) expect((await saved(stored)).some(stepSetAside), fixed('What Undo leaves behind')).toBe(true)
   if (!COPIES) expect(await openedNow(stored)).toEqual([HELLO, 'Hi'])
 })
 

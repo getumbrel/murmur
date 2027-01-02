@@ -64,11 +64,15 @@ describe('approval', () => {
     expect(cardOf(params)).toMatchObject({ title: 'Your agent wants to run a command', command: 'rm -rf /opt/data/contract-scratch' })
   })
 
-  it.each([
-    ['rm -rf /tmp/contract-scratch', 'delete in root path'],
-    ['rm -rf contract-scratch', 'recursive delete'],
-    ['find /tmp/contract-missing -delete', 'find -delete'],
-  ])('accepts one phone answer for %s under the rule %s', async (command, rule) => {
+  // Each command, the rule it's asked about under, and how it ends once it's allowed.
+  const commands: [string, string, number][] = [
+    ['rm -rf /tmp/contract-scratch', 'delete in root path', 0],
+    ['rm -rf contract-scratch', 'recursive delete', 0],
+    ['find /tmp/contract-missing -delete', 'find -delete', 1],
+  ]
+  // (Hermes asks about it since 1.1.3. There's nothing there to check out.)
+  if (!olderThan(HERMES.version, '1.1.3')) commands.push(['git checkout --force contract', 'git checkout --force (discards uncommitted changes)', 128])
+  it.each(commands)('accepts one phone answer for %s under the rule %s', async (command, rule, code) => {
     const mine = (socket = await connect(() => true))
     const { runtime, stored } = await newChat(mine)
     const tag = `murmur:chat:${stored}`
@@ -98,7 +102,7 @@ describe('approval', () => {
     const results = await Promise.all([answer(ask.key, 'once'), answer(ask.key)])
     expect([...results].sort()).toEqual(['accepted', 'stale'])
     const complete = await mine.until('the step', () => mine.of(runtime).find((e) => e.type === 'tool.complete'))
-    expect((complete.payload as { result: unknown }).result).toMatchObject(results[0] === 'accepted' ? { exit_code: command.startsWith('find') ? 1 : 0 } : { status: 'blocked' })
+    expect((complete.payload as { result: unknown }).result).toMatchObject(results[0] === 'accepted' ? { exit_code: code } : { status: 'blocked' })
     await mine.until('the reply', () => mine.of(runtime).find((e) => e.type === 'message.complete'))
     expect(await answer(ask.key)).toBe('stale')
     // A page showing the card hears it was answered, not given up on (src/state/chats.ts request.cancel).

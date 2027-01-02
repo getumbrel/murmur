@@ -8,7 +8,7 @@
 // state here is Hermes's.
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { activeVoice, chainedVoice, OPENAI_HEARING, type ToolsetConfig } from '@shared/voice.ts'
+import { activeVoice, chainedVoice, OPENAI_HEARING, ownHearing, WHISPER, type ToolsetConfig } from '@shared/voice.ts'
 import { askMurmur } from '@/hermes/murmur'
 import { api } from '@/hermes/rest'
 import { liveStatus, type LiveStatus } from './live'
@@ -23,9 +23,9 @@ export const VOICE_NAMES = { chatgpt: 'ChatGPT', openai: 'OpenAI API', elevenlab
 
 type EnvRow = { is_set?: boolean }
 
-/** Hermes's names for each side of a choice (`PUT /api/tools/toolsets/{stt,tts}/provider`). */
-const PAIRS: Record<Pair, { stt: string; tts: string; key?: string }> = {
-  local: { stt: 'Local Whisper', tts: 'Piper' },
+/** Hermes's names for each side of a choice (`PUT /api/tools/toolsets/{stt,tts}/provider`). What it calls its own hearing depends on its version (`ownHearing`). */
+const PAIRS: Record<Pair, { stt?: string; tts: string; key?: string }> = {
+  local: { tts: 'Piper' },
   openai: { stt: 'OpenAI', tts: 'OpenAI TTS', key: 'VOICE_TOOLS_OPENAI_KEY' },
   elevenlabs: { stt: 'ElevenLabs Scribe', tts: 'ElevenLabs', key: 'ELEVENLABS_API_KEY' },
 }
@@ -54,12 +54,12 @@ export type Voice = {
   unset: boolean
   /** This Hermes's local voices (the image's murmur-voice plugin), or null without it. */
   plugin: LocalVoice | null
-  /** It can hear and speak on its own machine: through the plugin, or Hermes's own Whisper and Piper. */
+  /** It can hear and speak on its own machine: through the plugin, or Hermes's own hearing and Piper. */
   localWorks: boolean
 }
 
 type Config = {
-  stt?: { language?: string; provider?: string }
+  stt?: { language?: string; provider?: string; local?: { model?: string } }
   tts?: { provider?: string }
   voice?: { murmur?: { engine?: string; auto?: boolean } }
 }
@@ -94,8 +94,9 @@ export async function readVoice(profile: string): Promise<Voice> {
   const has = (k: string) => !!env[k]?.is_set
   const saved = { openai: has('VOICE_TOOLS_OPENAI_KEY'), elevenlabs: has('ELEVENLABS_API_KEY') }
   const keys = { openai: saved.openai || has('OPENAI_API_KEY'), elevenlabs: saved.elevenlabs }
-  const pair = (Object.keys(PAIRS) as Pair[]).find((c) => PAIRS[c].stt === sttOn?.name && PAIRS[c].tts === ttsOn?.name)
-  const installed = (config: ToolsetConfig, name: string) => config.providers.find((p) => p.name === name)?.status === 'ready'
+  const own = ownHearing(stt)
+  const pair = (Object.keys(PAIRS) as Pair[]).find((c) => sttOn && (PAIRS[c].stt ?? own?.name) === sttOn.name && PAIRS[c].tts === ttsOn?.name)
+  const piper = tts.providers.find((p) => p.name === PAIRS.local.tts)
   const engine = config.voice?.murmur?.engine
   const live = engine === 'chatgpt'
   // OpenAI's live voice, on the agent's key (Hermes's own GPT-Live route).
@@ -103,16 +104,13 @@ export async function readVoice(profile: string): Promise<Voice> {
   // The plugin's models (Whisper and Piper standing in until they're here): always able to talk.
   const murmur = !!plugin && config.stt?.provider === MURMUR && config.tts?.provider === MURMUR
   // OpenAI voices also work from the key used for models, which the matrix doesn't count.
-  const ready = live
-    ? chatgpt === 'ready'
-    : openai
-      ? keys.openai
-      : murmur || chainedVoice(sttOn, ttsOn, keys.openai)
+  const chained = chainedVoice(sttOn, ttsOn, keys.openai)
+  const ready = live ? chatgpt === 'ready' : openai ? keys.openai : murmur || chained
   return {
     ready: !!ready,
     choice: live ? 'chatgpt' : openai ? 'openai' : murmur ? 'local' : pair,
     chatgpt,
-    local: !live && !openai && (murmur || (sttOn?.name === 'Local Whisper' && LOCAL_TTS.has(ttsOn?.name ?? ''))),
+    local: !live && !openai && (murmur || (!!own && sttOn === own && LOCAL_TTS.has(ttsOn?.name ?? ''))),
     stt: murmur ? 'Murmur' : sttOn?.name,
     tts: murmur ? 'Murmur' : ttsOn?.name,
     keys,
@@ -121,7 +119,7 @@ export async function readVoice(profile: string): Promise<Voice> {
     auto: !!config.voice?.murmur?.auto,
     unset: !engine,
     plugin,
-    localWorks: !!plugin || (installed(stt, PAIRS.local.stt) && installed(tts, PAIRS.local.tts)),
+    localWorks: !!plugin || (pair === 'local' && chained) || (own?.status === 'ready' && piper?.status === 'ready'),
   }
 }
 
@@ -213,9 +211,10 @@ export async function chooseVoice(profile: string, choice: VoiceChoice, opts: { 
   if (choice === 'local' && (await chooseLocal(profile, opts.language ?? LANGUAGES[0]))) return
   const pair = PAIRS[choice]
   if (opts.key && pair.key) await api.put(`/api/env?${q(profile)}`, { key: pair.key, value: opts.key.trim() })
-  await api.put(`/api/tools/toolsets/stt/provider?${q(profile)}`, { provider: pair.stt })
+  const hearing = pair.stt ?? ownHearing(await api.get<ToolsetConfig>(`/api/tools/toolsets/stt/config?${q(profile)}`))?.name ?? WHISPER
+  await api.put(`/api/tools/toolsets/stt/provider?${q(profile)}`, { provider: hearing })
   await api.put(`/api/tools/toolsets/tts/provider?${q(profile)}`, { provider: pair.tts })
-  if (choice === 'local') await setLanguage(profile, opts.language ?? LANGUAGES[0])
+  if (choice === 'local') await setLanguage(profile, opts.language ?? LANGUAGES[0], hearing === WHISPER)
   // Calls use the live voice; dictation and Read aloud still use these, with OpenAI's newest for hearing a finished turn.
   if (choice === 'openai') await api.put(`/api/config?${q(profile)}`, { config: { stt: { openai: { model: OPENAI_HEARING } } } })
 }
@@ -253,13 +252,18 @@ export function afterRemoving(
   return { to: 'local', note: `${done} ${name} now talks on ${place}.` }
 }
 
-async function setLanguage(profile: string, lang: Language) {
+/**
+ * Has Hermes hear and speak a language. `whisper`: that's all it hears with, and it has a model for English alone. From
+ * 1.1.3 Hermes picks what hears a language best, and naming a Whisper would keep it to that: only one someone had
+ * before, which hears nothing but English, is changed for its like in every language.
+ */
+async function setLanguage(profile: string, lang: Language, whisper: boolean) {
+  const english = lang.id === 'en'
+  const had = whisper || english ? undefined : (await api.get<Config>(`/api/config?${q(profile)}`)).stt?.local?.model
+  const model = whisper ? (english ? 'base.en' : 'base') : had?.endsWith('.en') ? had.slice(0, -'.en'.length) : undefined
   await api.put(`/api/config?${q(profile)}`, {
-    config: { stt: { language: lang.id, local: { model: lang.id === 'en' ? 'base.en' : 'base' } }, tts: { piper: { voice: lang.piper } } },
+    config: { stt: { language: lang.id, ...(model && { local: { model } }) }, tts: { piper: { voice: lang.piper } } },
   })
-  // The plugin's pair follows the language: fetch this one's.
-  const config = await api.get<Config>(`/api/config?${q(profile)}`).catch(() => ({}) as Config)
-  if (config.stt?.provider === MURMUR) await installLocal(profile, lang.id).catch(() => {})
 }
 
 /**

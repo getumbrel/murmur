@@ -685,8 +685,9 @@ describe('a running turn', () => {
   })
 
   // A nudge as the reply wraps up, after its last word: Hermes's own image can take it in there and keep it
-  // until the next message, answered only then (1.0.3 still did). Umbrel's image turns it away instead
-  // (patch-umbrel-late-steer.py in hermes-agent-umbrel). One taken in must be answered before the next question.
+  // until the next message, answered only then (since 1.1.3 far less often, as on a busy machine). Umbrel's image
+  // turns it away instead (patch-umbrel-late-steer.py in hermes-agent-umbrel). One taken in must be answered before
+  // the next question.
   it.skipIf(!UMBREL_IMAGE)('answers a nudge as a reply wraps up, or turns it away, never keeping it for later', async () => {
     const { runtime, stored } = await newChat(socket)
     const quiet = () => letGo(socket, runtime)
@@ -940,12 +941,12 @@ describe('a helper sent off', () => {
 
   it('is back once Hermes has summarized the chat it came back in, in the middle of a reply', async () => {
     // A chat that opens on a step of the agent's: its summary is a message of its own. In the middle of a
-    // reply, Hermes saves the messages it keeps again with no mark or notes: the wake's say what it is, and an
-    // answer's hold the heart on it. (After a reply, it keeps both, as the Umbrel image always does.)
+    // reply, before 1.1.3, Hermes saves the messages it keeps again with no mark or notes: the wake's say what it is,
+    // and an answer's hold the heart on it. (After a reply, it keeps both, as the Umbrel image always does.)
     const { rows, wake } = await backThenSummarized('Hello [[tool: terminal {"command":"echo hi"}]]', { midReply: true })
     expect(holdsSummary(wake)).toBe(false)
     const hearts = rows.filter((r) => r.display_metadata?.reactions?.length).length
-    if (UMBREL_IMAGE) expect([wake.display_kind, hearts]).toEqual(['async_delegation_complete', 1])
+    if (UMBREL_IMAGE || !olderThan(HERMES.version, '1.1.3')) expect([wake.display_kind, hearts]).toEqual(['async_delegation_complete', 1])
     else if (GATEWAY) {
       expect(wake.display_kind, fixed('folded-wakes')).toBeFalsy()
       expect(hearts, fixed('folded-wakes')).toBe(0)

@@ -223,11 +223,14 @@ describe('a routine', () => {
     const { note } = await until(watch.runs, () => told('note'))
     const run = note.tag.replace('murmur:chat:', '')
 
-    // A message sent into the run isn't run: Hermes says it belongs to its routine (which is why the app carries it on).
+    // A message sent into the run isn't run there (which is why the app carries it on): Hermes says it belongs to its
+    // routine or, since 1.1.3, that it went on in a new chat.
     const app = await connect()
     const into = await app.request<{ session_id: string }>('session.resume', { session_id: run, profile: agent, omit_messages: true })
     await app.request('prompt.submit', { session_id: into.session_id, text: 'Sun after noon? [[say: Clouds.]]', profile: agent })
-    expect((await app.event('message.complete', into.session_id)).payload).toMatchObject({ error_surface: { code: 'cron_session_read_only' } })
+    expect((await app.event('message.complete', into.session_id)).payload).toMatchObject(
+      olderThan(HERMES.version, '1.1.3') ? { error_surface: { code: 'cron_session_read_only' } } : { continued_session_id: expect.any(String) },
+    )
 
     // Carried on, it's a chat: everything the run found comes too, and the agent hears it as one, not as the routine.
     const copy = (await copyChat(run, agent, undefined, { run: true })).id

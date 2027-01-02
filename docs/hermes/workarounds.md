@@ -28,15 +28,15 @@ Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens w
 | Patch | Without it | Fixed when |
 |---|---|---|
 | `group-file-names` | An agent in a group never hears what a shared file is called | [#177178](https://github.com/NousResearch/hermes-agent/issues/177178), with a fix waiting in [#177558](https://github.com/NousResearch/hermes-agent/pull/177558). Goes with [Files in a group](#files-in-a-group) |
-| `openai-speech` | OpenAI's voices fall silent on 6 January 2027, when it shuts down the models Hermes speaks with | A release has [#175660](https://github.com/NousResearch/hermes-agent/pull/175660) |
-| `store-lock` | Very rarely, every chat stands still until Hermes restarts, once one whose first reply had failed is deleted | A release has [#177822](https://github.com/NousResearch/hermes-agent/pull/177822), Hermes's own fix. 1.1.2 doesn't |
+| `openai-speech` | OpenAI's voices fall silent on 6 January 2027, when it shuts down the models Hermes speaks with | In 1.1.3, which moves on to the new ones by itself (`speech/synthesis/openai_realtime.py`). The patch then stops the build |
+| `store-lock` | Very rarely, every chat stands still until Hermes restarts, once one whose first reply had failed is deleted | In 1.1.3, which has [#177822](https://github.com/NousResearch/hermes-agent/pull/177822), the fix this is |
 | `search-links` | Some searches hand an agent links that lead nowhere | The `ddgs` Hermes pins can read Brave's links or leaves Brave out: see its release notes |
-| `late-steer` | Something you add just as a reply ends goes unanswered until your next message | [#66704](https://github.com/NousResearch/hermes-agent/issues/66704), with a fix waiting in [#169116](https://github.com/NousResearch/hermes-agent/pull/169116). Without the patch, "answers a nudge as a reply wraps up" then passes (in `chat`) |
-| `folded-wakes` | Summarizing a long chat makes the word that helpers are back read as a message of yours, so they never show as done, and drops the reactions on the messages it keeps | Tests in `chat`, for both halves: a summary made in the middle of a reply ([#162701](https://github.com/NousResearch/hermes-agent/issues/162701), with a fix waiting in [#177593](https://github.com/NousResearch/hermes-agent/pull/177593) that leaves the reactions out), and one folded into that word (reported in [#150727](https://github.com/NousResearch/hermes-agent/pull/150727), whose fix was closed without going in) |
-| `thread-interrupts` | A stop meant for one step also ends a later one, in any agent's chat | [#135753](https://github.com/NousResearch/hermes-agent/issues/135753), with half a fix waiting in [#135778](https://github.com/NousResearch/hermes-agent/pull/135778): [below](#a-stop-left-behind) |
+| `late-steer` | Something you add just as a reply ends goes unanswered until your next message | [#66704](https://github.com/NousResearch/hermes-agent/issues/66704), with a fix waiting in [#169116](https://github.com/NousResearch/hermes-agent/pull/169116). Since 1.1.3 it's rare: Hermes turns away what comes once the agent is done, but still keeps what comes as it wraps up. So without the patch, "answers a nudge as a reply wraps up" (in `chat`) has to pass on a busy machine too |
+| `folded-wakes` | Summarizing a long chat makes the word that helpers are back read as a message of yours, so they never show as done, and drops the reactions on the messages it keeps | Half of it in 1.1.3: a summary made in the middle of a reply ([#162701](https://github.com/NousResearch/hermes-agent/issues/162701)), reactions too. For the other, one folded into that word, test in `chat` (reported in [#150727](https://github.com/NousResearch/hermes-agent/pull/150727), whose fix was closed without going in) |
+| `thread-interrupts` | A stop meant for one step also ends a later one, in any agent's chat | In 1.1.3: [below](#a-stop-left-behind) |
 | `expired-signin` | When a sign-in to Hermes's Webapp ends, its own sign-in screen shows, though umbrelOS has let you in | One that's ended goes straight through, as a first one does (`hermes_cli/dashboard_auth/middleware.py`) |
 | `local-memory` | A model on the machine plans for all the memory there is, not what's free, and is killed mid-reply ([murmur#60](https://github.com/getumbrel/murmur/issues/60)) | `launch_budget()` answers for shared memory on Linux (`hermes_cli/local_runtime/hardware.py`) |
-| `local-window` | Chats going at once share one model's room, one that outgrows it can't recover, and the ones set aside fill the memory | Hermes gives each the whole of it, reads llama.cpp's "exceeds the available context size", and sizes its cache on Linux too. Related: [#108596](https://github.com/NousResearch/hermes-agent/issues/108596) |
+| `local-window` | Chats going at once share one model's room, one that outgrows it can't recover, and the ones set aside fill the memory | Hermes gives each the whole of it, and sizes its cache on Linux too. (It reads llama.cpp's "exceeds the available context size" since 1.1.3.) Related: [#108596](https://github.com/NousResearch/hermes-agent/issues/108596) |
 | `local-reuse` | A model on the machine reads a chat again from the start after a pause, for minutes | Hermes keeps what a model has read when it unloads it (`hermes_cli/local_runtime/supervisor.py`), and knows before it loads one whether it sees pictures (`capabilities.py`) |
 | `local-load` (after `local-reuse`) | A model that just fits a graphics card fails to load, over and over | Hermes keeps the vision part off a card that's full, and stops at a load that ran out of memory |
 | `load-mode` | Where the disk is ZFS, as on an Umbrel Pro, a model on the machine doesn't load on AMD graphics, and on Intel's it loads with a few hundred of its words damaged | llama.cpp keeps each read inside its buffer (`load_all_data` in its `src/llama-model-loader.cpp`), or Hermes stops asking its Vulkan engine for direct I/O (`_direct_io_args` in `hermes_cli/local_runtime/supervisor.py`). Related: [#178107](https://github.com/NousResearch/hermes-agent/issues/178107) |
@@ -45,7 +45,7 @@ Each is a `patch-umbrel-<name>.py` (or, for a long one, a `.patch`) that opens w
 | `cuda-12` | GTX 16 and RTX 20 cards aren't used | Hermes picks a CUDA build the card's driver can load. (When it moves llama.cpp, the patch needs that build's digests) |
 | `better-engine` | A machine that fell back to a slower engine stays on it | `update_available` counts a better build (`hermes_cli/web_routers/local_models.py`) |
 | `export-vault-values` | An agent exported after its browser filled in a card loses that card's values everywhere: a hue of 120 comes out without its 12 | [#149596](https://github.com/NousResearch/hermes-agent/issues/149596). Since 1.0 it's only where someone has Hermes's dashboard keep the chats (`dashboard.sessions: legacy`), so the test in `vault` needs `HERMES_SESSIONS=legacy` |
-| `card-values` | Once an agent has paid with a saved card, the card's month, year and name are blanked out of all it reads and says until Hermes restarts: "Dinner is at 12:30" is kept as "Dinner is at «redacted-vault-secret»:30" | Test in `vault` ([#120655](https://github.com/NousResearch/hermes-agent/issues/120655), with fixes waiting in [#162904](https://github.com/NousResearch/hermes-agent/pull/162904) and [#171268](https://github.com/NousResearch/hermes-agent/pull/171268)). Ours does a little more than those, so before it goes, "keeps a filled card’s number and code from the agent" has to pass without it |
+| `card-values` | Once an agent has paid with a saved card, the card's month, year and name are blanked out of all it reads and says until Hermes restarts: "Dinner is at 12:30" is kept as "Dinner is at «redacted-vault-secret»:30". Since 1.1.3 also out of what its steps return and the cards that ask you, a website's address on one too | Test in `vault` ([#120655](https://github.com/NousResearch/hermes-agent/issues/120655), with fixes waiting in [#162904](https://github.com/NousResearch/hermes-agent/pull/162904) and [#171268](https://github.com/NousResearch/hermes-agent/pull/171268)). Ours does a little more than those, so before it goes, "keeps a filled card’s number and code from the agent" has to pass without it |
 | `any-site-cards` (after `card-values`) | A saved card works on one website only, the exact one it was saved for ([murmur#99](https://github.com/getumbrel/murmur/issues/99)) | Hermes can keep a card for any site, as [#146282](https://github.com/NousResearch/hermes-agent/pull/146282) proposes. It names it `origin_match`, so Murmur has to learn that name (`src/state/vault.ts`), and cards kept with ours have to be moved over |
 
 And four that aren't patches of their own:
@@ -61,16 +61,14 @@ And four that aren't patches of their own:
 
 ### A stop left behind
 
-Hermes keeps a stop under the number of the thread it's for. If that thread is just ending, the stop stays there, and the next one to get the number starts out stopped. So an app's step or a command ends as it begins, seconds or hours later. Two things leave one behind:
+Until 1.1.3, Hermes keeps a stop under the number of the thread it's for. If that thread is just ending, the stop stays there, and the next one to get the number starts out stopped. So an app's step or a command ends as it begins, seconds or hours later. Two things leave one behind:
 
 - A routine removed while it runs.
 - Your next message, just as Hermes has looked back on the chat for what to remember, which it does every ten messages or so. Some contract tests write that many, and others then failed for it, so the Hermes they run on doesn't look back (`everyAgent` in `test/contract/harness.ts`).
 
-[#135778](https://github.com/NousResearch/hermes-agent/pull/135778) clears the number as a step starts. That's enough for an app's step, but a command is waited for on a thread of its own, which doesn't clear it: with that fix alone, commands still end with `[Command interrupted]`, exit code 130.
+Since 1.1.3, an agent lets go of its thread as its turn ends (`unbind_execution_thread` in `agent/interrupt_control.py`), so a stop that comes later has none to stay with. The test in `routines`, "a routine removed while it runs", fails on Hermes's own 1.1.1 and passes on its 1.1.3. That the second is gone too is from reading its code: aimed at, it didn't happen on either.
 
-Once Hermes drops a stop with its thread, or clears it for that one too (`run_bounded_sync` in `agent/deadline.py`):
-
-1. Drop `thread-interrupts` from the image. The test in `routines`, "a routine removed while it runs", passes without it then, but also with [#135778](https://github.com/NousResearch/hermes-agent/pull/135778) alone.
+1. Drop `thread-interrupts` from the image as it moves to 1.1.3.
 2. Take `everyAgent` out of the tests, when the oldest Hermes they run on has the fix.
 
 ## In Murmur
@@ -86,18 +84,18 @@ Once Hermes drops a stop with its thread, or clears it for that one too (`run_bo
 | **A card answered on another device** | Doesn't tell your others, where its dashboard keeps the chats | They ask what's still open: `checkCards` in `src/state/chats.ts` | Test in `side-by-side` (with `HERMES_SESSIONS=legacy`) |
 | **A step that needs your OK** | Doesn't say which rule asked, or which of the agent's steps it's for | Told from its words: `shared/approval-text.ts`, `shared/browser-approval.ts`, `shared/write-approval.ts` | Test in `approvals` |
 | **How hard an agent thinks** | Sets it only from inside one of the agent's chats | Written into the agent's settings: `setThinkingDefault` in `src/hermes/compat.ts` | Test |
-| **A model for a new chat** | Where its dashboard keeps the chats, drops one picked while it's still getting the chat's agent ready, and says it took it | Picked once the agent is ready: `onModel` in `server/side-chats.ts` | Test (with `HERMES_SESSIONS=legacy`), with a fix waiting in [#147914](https://github.com/NousResearch/hermes-agent/pull/147914) |
+| **A model for a new chat** | Where its dashboard keeps the chats, drops one picked while it's still getting the chat's agent ready, and says it took it | Picked once the agent is ready: `onModel` in `server/side-chats.ts` | In 1.1.3 |
 | **Hidden thinking** | Saves it anyway, and still sends it in chats already open | Left out wherever a chat is drawn: `src/state/thinking.ts` | Test in `models` |
 | **A Stop as a message goes** | Ignores it if the reply hasn't begun | Asked again as the reply begins: `message.start` in `src/state/chats.ts` | Test |
 | **Words a Stop drops** | Forgets what you'd added for the reply to take in | They go back in the box: `message.complete` in `src/state/chats.ts` | Test |
 | **A picture beside a note** | Told what the agent is to read apart from what you wrote, leaves out what it made of a picture for a model that can't see | A message with a picture goes as one: `apart` in `shared/chat-wire.ts`. So a routine asked for with a picture still waits for your OK | Test |
 | **Helpers coming back** | In a long chat, saves the word of it as a message of yours | Known by its words: `shared/wake.ts` | With `folded-wakes` |
 | **Notes to the model** | Saves what it tells the model in the middle of a reply as a message of yours: the agent's task list, once a long chat is summarized, and that it's out of steps | Known by their words too, and never shown or asked as yours: `shared/wake.ts` | Tests in `chat` and `routines`, one for each: [#130961](https://github.com/NousResearch/hermes-agent/issues/130961), with a fix waiting in [#130967](https://github.com/NousResearch/hermes-agent/pull/130967), and [#100670](https://github.com/NousResearch/hermes-agent/issues/100670) |
-| **What Undo leaves behind** | Takes back only the end of a reply it summarized the chat in the middle of: the steps from before that stay | Left out, now that the message they were for is gone: `leftByUndo` in `shared/undone.ts` | Test in `summarized`: [#178142](https://github.com/NousResearch/hermes-agent/issues/178142) |
+| **What Undo leaves behind** | Takes back only the end of a reply it summarized the chat in the middle of: the steps from before that stay | Left out, now that the message they were for is gone: `leftByUndo` in `shared/undone.ts` | In 1.1.3: [#178142](https://github.com/NousResearch/hermes-agent/issues/178142) |
 | **A reply saved as yours** | Summarizing a long chat, can save the agent's last reply as a message of yours, with your own message taken into it | Known as the agent's by how it ended, and shown once: `roleOf` in `shared/wake.ts`. Undo and asking again find yours in it: `placeNow` in `src/state/chats.ts` | Test in `summarized`. [#176416](https://github.com/NousResearch/hermes-agent/issues/176416) is about the same line of its code |
 | **An app's key** | Keeps it when the app is removed, and takes a new one only for a new app | Removed with it, and added again: `remove` in `src/state/umbrel-mcp.ts`, `rekeyServer` in `src/state/mcp-servers.ts` | Test |
 | **A new app in open chats** | Reaches only a chat that a reload names, and not in the middle of a reply. After a slow sign-in it also says it couldn't connect, though it has | Each chat open here is named, whatever it said, and one that may have missed an app, here or on another device, looks before its next message: `takeApps` in `shared/chat-wire.ts` | Test |
-| **A sign-in under way** | Ends it as it finishes checking any app, or another check that's running | Checks wait until it's over: `inLine` in `src/state/apps.ts` | Test. [#169538](https://github.com/NousResearch/hermes-agent/issues/169538) is about two checks at once, and has the cause |
+| **A sign-in under way** | Ends it as it finishes checking any app, or another check that's running | Checks wait until it's over: `inLine` in `src/state/apps.ts` | In 1.1.3. [#169538](https://github.com/NousResearch/hermes-agent/issues/169538) has the cause |
 | **An app's check cut short** | Answers 500 | Asked once more: `twice` in `src/state/apps.ts` | With the one above |
 | **An app's sign-in, from a chat** | Has it come back to the computer Hermes is on. Until 1.1.2 it also puts the old sign-in back as it lets go of its own, over a newer one | It comes back through Murmur: before Hermes adds the app, by a link made again, or apart once Hermes has let go: `signInFromChat` in `src/state/hosted-apps-chat.ts` | Test in `connect-cards` |
 | **A capital in a server's name** | Takes an answer about one on a card, and does nothing with it | The card says it couldn't: `allowChatConnect` in `src/state/hosted-apps-chat.ts` | Test in `connect-cards` |
@@ -131,6 +129,21 @@ Once Hermes says the name:
 Some of ours outlives Hermes's fix, for what's already saved: `wordsOf` takes the names off a group's older messages, `shared/wake.ts` knows helpers coming back and Hermes's notes to the model by the words and a reply saved as yours by how it ended, `shared/undone.ts` knows what Undo left behind, and `separate` in `src/features/chat/reasoning.ts` puts back the breaks between thoughts that Hermes left out before 1.0.
 
 ## Log
+
+**2 January 2027, Hermes 1.1.3.**
+
+- **Dropped from Murmur:** nothing yet, since older ones still need it all. Hermes now gets four of these right itself: a model for a new chat, what Undo leaves behind, a sign-in under way, and an app's check cut short. Their tests run on the versions before it.
+- **New in Murmur for it:**
+  - A routine's run opens with the routine's own words instead of Hermes's instructions, so it's known by what Hermes notes on that message (`isRunBrief` in `shared/routines.ts`).
+  - What a helper came back with is in a frame, and there are two more ways it can fall short (`src/features/chat/wake.ts`, `shared/wake.ts`).
+  - Something typed into a run goes on in a new chat, rather than nowhere (`turnedAway` in `src/state/chats.ts`).
+  - More commands a locked phone can answer for (`shared/terminal-rules.ts`).
+  - An engine of its own to hear with, in Whisper's place (`ownHearing` in `shared/voice.ts`).
+- **In the image**, once it moves to 1.1.3:
+  - `openai-speech`, `store-lock` and `thread-interrupts` go.
+  - `folded-wakes` and `local-window` lose the part Hermes has now. What's left of them has to follow code that moved.
+  - So do `late-steer` (to `_buffer_steer` in `agent/interrupt_control.py`), `export-vault-values` (to `_redact_exact_values` in `agent/redact.py`) and `any-site-cards` (in eight files). The other 16 fit as they are.
+  - Whisper is an extra of its own now, which the build has to ask for (`--extra whisper`). `murmur-voice` needs it: it's what hears until its own models are there, and where it gets what tells speech from noise.
 
 **28 December 2026, Hermes 1.1.2.**
 

@@ -2,8 +2,9 @@ import { withoutCues, withoutDirectives, type CardWords } from './message.ts'
 
 type Provider = {
   name: string
-  status?: 'ready' | 'needs_keys' | 'needs_auth' | string
+  status?: 'ready' | 'needs_keys' | 'needs_auth' | 'needs_setup' | string
   is_active?: boolean
+  stt_provider?: string
   tts_provider?: string
   env_vars?: { key: string; is_set?: boolean }[]
 }
@@ -12,8 +13,19 @@ export type ToolsetConfig = { active_provider?: string; providers: Provider[] }
 export const activeVoice = (config: ToolsetConfig) =>
   config.providers.find(p => p.is_active) ?? config.providers.find(p => p.name === config.active_provider)
 
+/** What Hermes calls its own hearing to 1.1.2, where that's Whisper, which someone installs. */
+export const WHISPER = 'Local Whisper'
+
+/**
+ * Hermes's own hearing, on the machine it runs on. Since 1.1.3 that's "Local transcription": a small engine it fetches
+ * by itself the first time it listens, or Whisper where someone chose it.
+ */
+export const ownHearing = (config: ToolsetConfig) =>
+  config.providers.find(p => p.stt_provider === 'local') ?? config.providers.find(p => p.name === WHISPER)
+
 export function chainedVoice(stt: Provider | undefined, tts: Provider | undefined, hasKey: boolean) {
-  const ready = (p?: Provider) => p?.status === 'ready' || (p?.status === 'needs_keys' && /OpenAI/.test(p.name) && hasKey)
+  const fetched = (p?: Provider) => p?.status === 'needs_setup' && p.stt_provider === 'local' && p.name !== WHISPER
+  const ready = (p?: Provider) => p?.status === 'ready' || fetched(p) || (p?.status === 'needs_keys' && /OpenAI/.test(p.name) && hasKey)
   return ready(stt) && ready(tts) && tts?.tts_provider !== 'edge'
 }
 

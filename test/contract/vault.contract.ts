@@ -14,6 +14,7 @@ import { composeSoul, createAgent } from '@/state/agents'
 import { getChat, openChat, wireChats } from '@/state/chats'
 import { approvalText } from '@/features/chat/approval-text'
 import { readVaultList, vaultActions } from '@/state/vault'
+import { olderThan } from '../../shared/native-app.ts'
 import { GATEWAY, HERMES, UMBREL_IMAGE, api, connect, fixed, newChat, q, removeAgent, turn, type Socket } from './client'
 import { toolsTag } from './fake-model'
 
@@ -232,7 +233,9 @@ describe('the agent’s browser', () => {
     // Hermes saves nothing of the question, but from what the step did the chat says where a card was used, on any device.
     await openChat(stored, 'default')
     const used = getChat(stored)!.items.flatMap((i) => (i.kind === 'approval' && i.status === 'approved' ? [i.payment?.host] : []))
-    expect(used).toEqual(['127.0.0.1:8765', '127.0.0.1:8767'])
+    // (From 1.1.3, Hermes's own image blanks the card's month out of that too, here the 12 of 127.0.0.1.)
+    if (UMBREL_IMAGE || olderThan(HERMES.version, '1.1.3')) expect(used).toEqual(['127.0.0.1:8765', '127.0.0.1:8767'])
+    else expect(used, fixed('card-values')).toEqual(['«redacted-vault-secret»7.0.0.1:8765', '«redacted-vault-secret»7.0.0.1:8767'])
   })
 
   // Hermes keeps a filled card's values from the agent: it blanks them out of all the agent reads and says from then on.

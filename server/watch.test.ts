@@ -29,7 +29,7 @@ function fakeHermes() {
     live: [] as Row[],
     open: {} as Record<string, { id: string; method: string; params?: Record<string, unknown> }[]>,
     sessions: { default: [], atlas: [] } as Record<string, { id: string; source?: string }[]>,
-    messages: {} as Record<string, { role: string; content: string | null; timestamp?: number; tool_name?: string; display_kind?: string; display_metadata?: object }[]>,
+    messages: {} as Record<string, { role: string; content: string | null; timestamp?: number; tool_name?: string; display_content?: string; display_kind?: string; display_metadata?: object }[]>,
     runs: { default: [], atlas: [] } as Record<
       string,
       { id: string; title?: string; started_at: number; ended_at?: number; end_reason?: string | null; cron_job_id?: string }[]
@@ -519,6 +519,25 @@ describe('routines', () => {
     ]
     await watcher.runs()
     expect(told).toEqual([{ kind: 'note', note: { title: 'Morning brief', body: 'Rain at 4', tag: 'murmur:chat:cron_new', href: '/chat/atlas/cron_new', agent: atlas, from: ['atlas'] } }])
+  })
+
+  it('tells a run that Hermes shows with only what the routine asks (since 1.1.3) as the routine’s, not as a chat of yours', async () => {
+    const { state, told, watcher } = fakeHermes()
+    await watcher.runs()
+    state.jobs.atlas = [{ id: 'j1', name: 'Morning brief', deliver: 'local' }]
+    state.runs.atlas = [{ id: 'cron_a', started_at: 300, end_reason: 'cron_complete', cron_job_id: 'j1' }]
+    state.sessions.atlas = [{ id: 'cron_a', source: 'cron' }]
+    state.messages.cron_a = [
+      { role: 'user', content: '[IMPORTANT: You are running as a scheduled cron job.]\n\nBrief me.', display_content: 'Brief me.', display_metadata: { job_prompt: 'Brief me.' } },
+      { role: 'assistant', content: 'Rain at 4.' },
+    ]
+    state.live = [{ id: 'rt1', session_key: 'cron_a', status: 'working' }]
+    await watcher.chats()
+    state.live = []
+    await watcher.chats()
+    expect(told).toEqual([])
+    await watcher.runs()
+    expect(told.map((m) => m.kind === 'note' && [m.note.title, m.note.body])).toEqual([['Morning brief', 'Rain at 4.']])
   })
 
   it('tells a run Hermes put a word in for the model as the routine’s, not as a chat of yours', async () => {

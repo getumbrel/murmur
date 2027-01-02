@@ -69,7 +69,8 @@ describe('stop asking in this chat', () => {
     socket = await connect((r) => (r.method === 'approval' ? { choice: 'deny' } : undefined))
     const { runtime } = await newChat(socket)
     await stopAsking(socket, runtime, true)
-    await turn(socket, runtime, 'Set up [[tool: write_file {"path":"~/.ssh/config","content":"Host contract\\n"}]]')
+    // (Not ~/.ssh/config: approvals.contract.ts counts on making that one, and can come after in the same Hermes.)
+    await turn(socket, runtime, 'Set up [[tool: write_file {"path":"~/.zprofile","content":"export EDITOR=nano\\n"}]]')
     expect(asked(socket)).toBe(0)
   })
 

@@ -54,7 +54,7 @@ export type SaidRow = {
  * Which reading of a chat this is. Lines are kept (by the server, and by the app for offline), so when a
  * change here makes a chat read differently, this goes up by one and what was kept is read again.
  */
-export const SAID_READING = 9
+export const SAID_READING = 10
 
 /** A look after this long includes older and archived chats even if the newest dozen haven't moved. */
 export const SAID_WHOLE_MS = 60_000
@@ -357,7 +357,7 @@ export function saidBy(row: SaidRow, most = SAID_LENGTH): Said | null {
     // Hermes writes in the person's name to wake the agent or leave the model a note; one sent mid-reply is still theirs.
     const message = yoursOf({ ...row, role: 'user', content: stored, display_content: shown })
     if (message == null) return null
-    if (isRunBrief(message) || startedFrom(message) || message.startsWith(VOICE_NOTE)) return null
+    if (isRunBrief(message, row.display_metadata) || startedFrom(message) || message.startsWith(VOICE_NOTE)) return null
     const { text, files } = yourWords(message, picturesIn(row.content))
     const line = yourLine(text, files)
     return line ? { text: line, at, by: 'you' } : null

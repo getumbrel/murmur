@@ -7,14 +7,14 @@ import { Button } from '@/ui/button'
 import { Spinner } from '@/ui/spinner'
 import { api } from '@/hermes/rest'
 import type { Agent } from '@/state/agents'
-import type { ChatItem } from '@/features/chat/types'
+import type { ChatItem, Yours } from '@/features/chat/types'
 import { useAgentTimezone } from '@/state/timezone'
 import { useRoutineActions, useRoutines, useRunningNow, type RunOf } from '@/state/routines'
 import { Glyph } from './glyph'
 import { iconFor } from './templates'
 import { capitalize, describeWhen, relativeDate } from './schedule'
 import { RoutineDetailSheet } from './routine-detail'
-import { isRunBrief, runTitle } from '@shared/routines.ts'
+import { runTitle } from '@shared/routines.ts'
 import { isQuiet } from '@shared/silence.ts'
 
 // A routine's run, opened, reads as a report: what the routine is and when it
@@ -22,7 +22,7 @@ import { isQuiet } from '@shared/silence.ts'
 // every run as if you'd written it) stays out of sight, and an answer of
 // "nothing to report" says so in words.
 
-const isBrief = (item: ChatItem): item is Extract<ChatItem, { kind: 'user' }> => item.kind === 'user' && isRunBrief(item.text)
+const isBrief = (item: ChatItem): item is Yours => item.kind === 'user' && !!item.brief
 
 /**
  * The run's items as they read here, and when it ran. Any other chat passes

@@ -174,7 +174,7 @@ class Call {
   private async hear(samples: Buffer) {
     const { hermes, profile, sameAgent } = this.target
     if (!await sameAgent() || !this.current) return this.end()
-    const heard = await hermes.send<{ transcript?: string }>('POST', '/api/audio/transcribe?profile=' + encodeURIComponent(profile),
+    const heard = await hermes.send<{ transcript?: string }>('POST', '/api/audio/transcribe?profile=' + encodeURIComponent(profile) + '&purpose=conversation',
       { data_url: recording(samples), mime_type: 'audio/wav' }, 45_000, { signal: this.audio.signal, limit: 64 * 1024 })
     if (!this.current || this.state !== 'thinking') return
     if (heard.status !== 200 || typeof heard.body?.transcript !== 'string') return this.fail()

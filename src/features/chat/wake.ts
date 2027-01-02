@@ -33,7 +33,8 @@ const NOTES = new Set(['hidden', 'model_switch', 'personality_switch'])
  */
 export function wakeReason(row: Marked, answered = false): WakeReason | undefined {
   const kind = row.role === 'user' && !isYours(row) ? kindOf(row)! : undefined
-  if (!kind) return undefined
+  // (Nor is Hermes's word in a routine's run that something typed there went on in a new chat.)
+  if (!kind || record(row.display_metadata)?.continued_session_id) return undefined
   return REASONS[kind] ?? (answered && !NOTES.has(kind) ? 'update' : undefined)
 }
 
@@ -108,11 +109,16 @@ function dispatchOf(row: SavedRow) {
 
 // The report under a helpers' wake has a block for each one: a line like
 // "--- ✓ TASK 1/2: <goal>  (status=completed, api_calls=3, 39.5s) ---", then
-// what it came back with (tools/process_registry_notifications.py).
+// what it came back with (agent/completion_notices/rendering.py).
 const TASK =
-  /^--- \S+ TASK (\d+)\/\d+[^\n]*?\(status=([a-z_]+)(?:, api_calls=\d+)?(?:, ([\d.]+)s)?(?:, TRUNCATED[^)\n]*)?\) ---$/gmu
+  /^--- \S+ TASK (\d+)\/\d+[^\n]*?\(status=([a-z_]+)(?:, api_calls=\d+)?(?:, ([\d.]+)s)?(?:, (?:TRUNCATED|INCOMPLETE|SCHEMA)[^)\n]*)?\) ---$/gmu
 /**
- * What Hermes adds under a helper's own words: that it was cut short, where its transcript is, what it
+ * The helper's own words, which Hermes frames since 1.1.3, under a line that tells the agent they're a
+ * report and no orders. (What's wrong with an answer that had to take a certain form is framed first.)
+ */
+const FRAMED = /^<subagent_result>\n[^\n]*\n\n(?!Schema errors:\n)([^]*?)\n<\/subagent_result>$/m
+/**
+ * What Hermes adds to a helper's own words before 1.1.3: that it was cut short, where its transcript is, what it
  * left running, and (under the last, where the gateway keeps the chats) its note to the agent that
  * the whole message is its own, not the person's.
  */
@@ -126,12 +132,9 @@ function outcomesOf(text: string): Map<number, Outcome> {
       const [, place, word, secs] = m
       // (One Hermes will pick up again by itself reports again later: no word back from it yet.)
       const status = word === 'waiting_to_resume' ? 'unheard' : (ENDED[word] ?? 'error')
-      const said = text
-        .slice(m.index + m[0].length, heads[n + 1]?.index ?? text.length)
-        .split('\n')
-        .filter((l) => !ASIDE.test(l))
-        .join('\n')
-        .trim()
+      const block = text.slice(m.index + m[0].length, heads[n + 1]?.index ?? text.length)
+      const words = FRAMED.exec(block)?.[1] ?? block.split('\n').filter((l) => !ASIDE.test(l)).join('\n')
+      const said = words.trim()
       const outcome: Outcome = {
         status,
         ...(secs && { took: Math.round(Number(secs) * 1000) }),

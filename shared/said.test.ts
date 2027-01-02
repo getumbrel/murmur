@@ -108,6 +108,8 @@ describe('the last thing said in a chat', () => {
 
   it('is never a routine’s brief, or the note Hermes adds to something said on a call', () => {
     expect(saidBy(you('You are running as a scheduled cron job. Check the inbox and report.'))).toBeNull()
+    const shown = { display_content: 'Check the inbox and report.', display_metadata: { job_prompt: 'Check the inbox and report.' } }
+    expect(saidBy(you('You are running as a scheduled cron job. Check the inbox and report.', shown))).toBeNull()
     expect(saidBy(you('[Note: this message is a delegation from a live spoken conversation. …]'))).toBeNull()
   })
 

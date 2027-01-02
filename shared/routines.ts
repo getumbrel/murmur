@@ -5,7 +5,7 @@
 
 import { plainLine } from './message.ts'
 import { isQuiet } from './silence.ts'
-import { yoursOf, type Marked } from './wake.ts'
+import { record, yoursOf, type Marked } from './wake.ts'
 
 /**
  * The chat id of a run from before Hermes 0.22.3 (`cron_<routine>_<yyyymmdd>_<hhmmss>`),
@@ -21,8 +21,13 @@ export const routineIdOf = (runId: string) => RUN_ID.exec(runId)?.[1]
 export const runTitle = (title: string) =>
   title.replace(/\s+·\s+[A-Z][a-z]{2} \d{1,2} \d{1,2}:\d{2}(?:\s+#\d+)?$/, '').trim()
 
-/** Hermes's instructions to the agent, which open every run as its first message. */
-export const isRunBrief = (text: string) => text.includes('You are running as a scheduled cron job')
+/**
+ * Hermes's instructions to the agent, which open every run as its first message. Since 1.1.3 Hermes shows
+ * only what the routine asks in their place, as if you'd just said it: its `notes` on the message
+ * (`display_metadata`) tell.
+ */
+export const isRunBrief = (text: string, notes?: unknown) =>
+  text.includes('You are running as a scheduled cron job') || !!record(notes)?.job_prompt
 
 // ── Folding ─────────────────────────────────────────────────────────────────
 
@@ -328,12 +333,12 @@ type Said = Partial<Marked>
 /** Whether it's a reply of the person's in the run, not the brief that opens one or anything else Hermes writes in their name. */
 export function isReply(message: Said) {
   const said = yoursOf({ ...message, role: message.role ?? '' })?.trim()
-  return !!said && !isRunBrief(said)
+  return !!said && !isRunBrief(said, message.display_metadata)
 }
 
 /** The agent's last words in a run, before anyone replied in it. `messages` are oldest first. */
 function answerIn<M extends Said>(messages: M[]): M | undefined {
-  const brief = messages.findIndex((m) => m.role === 'user' && isRunBrief(m.content ?? ''))
+  const brief = messages.findIndex((m) => m.role === 'user' && isRunBrief(m.content ?? '', m.display_metadata))
   const reply = messages.findIndex((m, i) => i > brief && isReply(m))
   return messages.slice(0, reply < 0 ? undefined : reply).findLast((m) => m.role === 'assistant' && m.content?.trim())
 }

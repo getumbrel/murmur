@@ -46,6 +46,9 @@ describe('runs', () => {
   it('open with Hermes’s brief to the agent', () => {
     expect(isRunBrief('[IMPORTANT: You are running as a scheduled cron job. DELIVERY: …]\n\nCheck my inbox')).toBe(true)
     expect(isRunBrief('Check my inbox')).toBe(false)
+    // Since 1.1.3 Hermes shows only what the routine asks, and notes with it that it's the routine's.
+    expect(isRunBrief('Check my inbox', { job_prompt: 'Check my inbox' })).toBe(true)
+    expect(isRunBrief('Check my inbox', { reactions: [] })).toBe(false)
   })
 
   it('fold back-to-back quiet ones into one', () => {
@@ -266,8 +269,11 @@ describe('what Murmur notes on a routine', () => {
   })
 })
 
-describe('what a run found', () => {
-  const brief = { role: 'user', content: '[IMPORTANT: You are running as a scheduled cron job. …]\n\nCheck Gmail' }
+describe.each([
+  ['', {}],
+  [', where Hermes shows only what the routine asks (since 1.1.3)', { display_content: 'Check Gmail', display_metadata: { job_prompt: 'Check Gmail' } }],
+])('what a run found%s', (_, shown) => {
+  const brief = { role: 'user', content: '[IMPORTANT: You are running as a scheduled cron job. …]\n\nCheck Gmail', ...shown }
 
   it('is the agent’s last answer', () => {
     const found = findingIn([brief, { role: 'assistant', content: 'Looking…' }, { role: 'tool', content: '{}' }, { role: 'assistant', content: 'AIS replied.' }])

@@ -203,7 +203,7 @@ describe('voice settings', () => {
     // The stock voice is Edge, which doesn't speak on this image: Talk asks first.
     expect(await readVoice(agent)).toMatchObject({
       ready: false,
-      stt: 'Local Whisper',
+      stt: olderThan(HERMES.version, '1.1.3') ? 'Local Whisper' : 'Local transcription',
       tts: 'Microsoft Edge TTS',
       keys: { openai: false, elevenlabs: false },
       // Hermes's own image has no ChatGPT voice, and Murmur doesn't offer one there.

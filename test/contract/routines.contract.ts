@@ -648,9 +648,9 @@ describe('a failed run', () => {
 })
 
 describe('a routine removed while it runs', () => {
-  // Hermes stops a removed routine's run on the thread it ran on, also once the run is over, and its
-  // stop outlives that thread: the next thread given the ended one's number starts out stopped. So a
-  // step of any agent's, seconds or hours later, fails at once, an app's with "MCP call interrupted:
+  // Until 1.1.3, Hermes stops a removed routine's run on the thread it ran on, also once the run is over,
+  // and its stop outlives that thread: the next thread given the ended one's number starts out stopped. So
+  // a step of any agent's, seconds or hours later, fails at once, an app's with "MCP call interrupted:
   // user sent a new message". Umbrel's image keeps a stop with its thread (patch-umbrel-thread-interrupts).
   const server = 'umbrel'
   beforeAll(async () => {
@@ -661,7 +661,7 @@ describe('a routine removed while it runs', () => {
   })
   afterAll(() => api.call('DELETE', `/api/mcp/servers/${server}?${p}`).catch(() => {}))
 
-  it.runIf(UMBREL_IMAGE)('leaves the agent’s steps after it alone', async () => {
+  it.skipIf(!UMBREL_IMAGE && olderThan(HERMES.version, '1.1.3'))('leaves the agent’s steps after it alone', async () => {
     const look = `[[tool: tool_call ${JSON.stringify({ calls: [{ name: `mcp__${server}__get_machine_screenshot`, arguments: { machineId: UMBREL_MACHINE } }] })}]]`
     const missed: string[] = []
     for (let round = 0; round < 3; round++) {

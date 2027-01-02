@@ -157,6 +157,16 @@ const since105 = new Set([
   'shut down or reboot a remote host (ssh)',
 ])
 
+// Asking before git throws work away, and before a command's own option for where its output goes writes over a
+// file that matters. (Erasing a disk, which a person can now allow too, isn't here: that's one to open Murmur for.)
+const since113 = new Set([
+  ...since105,
+  'git checkout --force (discards uncommitted changes)',
+  'git push --mirror/--prune (deletes remote branches missing locally)',
+  'git switch --discard-changes (discards uncommitted changes)',
+  "overwrite sensitive file via a tool's output or extract-to option",
+])
+
 const releases = new Map<string, ReadonlySet<string>>([
   ['1.0.0', since100],
   ['1.0.1', since100],
@@ -170,6 +180,7 @@ const releases = new Map<string, ReadonlySet<string>>([
   ['1.1.0', since105],
   ['1.1.1', since105],
   ['1.1.2', since105],
+  ['1.1.3', since113],
 ])
 
 export function terminalRules(version?: string) {

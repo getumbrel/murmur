@@ -65,7 +65,7 @@ import { absorbedOf, beginsTurn, holdsSummary, isYours, namesOf, roleOf, yoursOf
 import { sameRunning, stillRunning, type Kept, type Running } from '@/features/chat/running'
 import { spokenIds } from '@/features/talk/spoken'
 import { notedBy, offeredIn, startedFrom, toldBy, toSend, type Told } from '@shared/projects.ts'
-import { along, asItWent, CARD_NOTE, madeRoutine, proposedRoutine, soundsScheduled, toldIn, withoutNotes, type Carried } from '@shared/routines.ts'
+import { along, asItWent, CARD_NOTE, isRunBrief, madeRoutine, proposedRoutine, soundsScheduled, toldIn, withoutNotes, type Carried } from '@shared/routines.ts'
 import { isOffer, keeping, keptOf, readSuggestion } from '@shared/routine-approval.ts'
 import { finalWords } from '@shared/silence.ts'
 import { reportHere, reportKept } from '@/state/routines'
@@ -427,6 +427,7 @@ function rowsToItems(rows: Row[], speaker?: Speaker, errands: Map<string, Errand
           }),
           reactions: reactionsOf(row.display_metadata?.reactions),
           started: startedOf(raw),
+          brief: isRunBrief(raw, row.display_metadata) || undefined,
           knows: toldBy(asItWent({ ...row, content: raw })),
         })
       }
@@ -3283,9 +3284,11 @@ const RUNS_OWN = new Set(['system_prompt', 'user_id'])
 
 /** Still part of the conversation (rows from before these flags existed all are). */
 const inPlay = (row: ExportedRow) => row.active == null || isSet(row.active)
-/** Hermes's word in a run that something typed into it wasn't run: a gateway Hermes keeps a run as it ran. */
-const turnedAway = (row: ExportedRow) =>
-  row.display_kind === 'failed_turn' && (row.display_metadata as { error_surface?: { code?: unknown } } | null)?.error_surface?.code === 'cron_session_read_only'
+/** Hermes's word in a run about something typed into it: a gateway Hermes keeps a run as it ran, so that wasn't run or, since 1.1.3, went on in a new chat. */
+const turnedAway = (row: ExportedRow) => {
+  const notes = row.display_metadata as { error_surface?: { code?: unknown }; continued_session_id?: unknown } | null | undefined
+  return notes?.error_surface?.code === 'cron_session_read_only' || notes?.continued_session_id != null
+}
 
 /** An id shaped like the ones Hermes gives its chats: the date, the time, six hex digits. */
 function newChatId() {

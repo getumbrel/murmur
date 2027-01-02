@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { chatModel, get, post, resume, submits, wireOf } from './fake-hermes'
+import { chatModel, get, history, post, resume, submits, wireOf } from './fake-hermes'
 
 // Replying in a routine's run. A gateway Hermes keeps a run as it ran, so the
 // run goes on in a chat of its own, with everything it found but its
@@ -31,6 +31,14 @@ const run = (id: string) => ({
       display_kind: 'failed_turn',
       display_metadata: { error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false } },
     },
+    // The same since 1.1.3, which carried it on in a new chat itself.
+    {
+      id: 4,
+      role: 'user',
+      content: '↪️ Continuing in a new chat, with this job’s output carried over — your message is running there.',
+      display_kind: 'internal_notification',
+      display_metadata: { continued_session_id: '20270101_090000_abc123', completion_admission: 'a1' },
+    },
   ],
 })
 /** What Murmur gave Hermes to keep as a chat. */
@@ -52,6 +60,22 @@ beforeEach(() => {
   // Nothing said until a connection has.
   chatModel.mockReturnValue(undefined)
   resume.mockImplementation(async (chat) => ({ session_id: `${chat?.session_id}-rt`, running: false }))
+})
+
+describe('a routine’s run', () => {
+  // (What's marked never shows: features/routines/run-view.tsx.)
+  it('opens with what Hermes told the agent, marked as not yours, whether Hermes shows all of it or only what the routine asks (since 1.1.3)', async () => {
+    const [brief, found, , carriedOn] = run('').messages
+    const only = { ...brief, display_content: 'Check the forecast', display_metadata: { job_prompt: 'Check the forecast' } }
+    for (const [id, opening] of [['run-4', brief], ['run-5', only]] as const) {
+      history([opening, found, carriedOn])
+      await openChat(id, 'default')
+      expect(getChat(id)!.items).toMatchObject([{ kind: 'user', brief: true }, { kind: 'assistant', text: 'Sun till noon.' }])
+    }
+    history([{ ...only, display_metadata: undefined, display_content: undefined, content: 'Check the forecast' }])
+    await openChat('run-6', 'default')
+    expect(getChat('run-6')!.items[0]).not.toHaveProperty('brief', true)
+  })
 })
 
 describe('a reply in a routine’s run', () => {
@@ -76,7 +100,7 @@ describe('a reply in a routine’s run', () => {
     expect(session).not.toHaveProperty('system_prompt')
     expect(session).not.toHaveProperty('user_id')
     expect(JSON.parse(session.model_config)).toEqual({ _branched_from: 'run-2' })
-    // (Not Hermes's word that something typed into the run wasn't run: here it will be.)
+    // (Not Hermes's word on something typed into the run, which was never part of it.)
     expect(session.messages.map((r) => r.id)).toEqual([1, 2])
 
     // Your message goes there, never into the run, and the chat says where it came from.

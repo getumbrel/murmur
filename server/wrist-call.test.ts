@@ -33,7 +33,7 @@ async function setup(gated = false) {
   const spoken: string[] = []
   const clip = Buffer.alloc(62_000, 123)
   const send = vi.spyOn(hermes, 'send').mockImplementation(async (_, path, body) => {
-    if (path.endsWith('transcribe?profile=scout')) {
+    if (path === '/api/audio/transcribe?profile=scout&purpose=conversation') {
       const { data_url, mime_type } = body as Record<string, string>
       expect(mime_type).toBe('audio/wav')
       input.push(Buffer.from(data_url.split(',')[1], 'base64'))

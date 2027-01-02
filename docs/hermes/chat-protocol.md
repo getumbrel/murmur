@@ -397,18 +397,32 @@ So a chat read back keeps the steps of the first two, and what was thought befor
 and nothing of the third (`rowsToItems` in `src/state/chats.ts`).
 
 **Notes to the model** in the middle of a reply come as user rows too, and some with no mark at all [live, 1.0.0
-to 1.1.2]: the agent's task list, once Hermes has summarized the chat (where the dashboard keeps the chat, also on
+to 1.1.3]: the agent's task list, once Hermes has summarized the chat (where the dashboard keeps the chat, also on
 the end of a message of yours), and that it's out of steps. Murmur knows them by their words (`shared/wake.ts`).
+
+**A routine's run** opens with a user row that Hermes wrote [live]: what it tells the agent ("You are running as a
+scheduled cron job…"), then what the routine asks. Since 1.1.3 both sources show only what it asks, as if you'd just said
+it, and have that in `display_metadata.job_prompt` too. So Murmur goes by either (`isRunBrief` in `shared/routines.ts`).
+
+What's sent into a run isn't answered there, in chats the gateway keeps, so Murmur carries the run on in a chat of its
+own first (`copyChat` in `src/state/chats.ts`). `message.complete` and a row each say so [live]: a `failed_turn` with
+`error_surface.code:"cron_session_read_only"` or, since 1.1.3, which answers it in a new chat, an `internal_notification`
+with that chat's `continued_session_id`.
+
+**What helpers came back with** is a user row (`async_delegation_complete`), with a line over each one's words [live]:
+`--- ✓ TASK 1/2: <goal>  (status=completed, api_calls=3, 39.5s) ---`. Since 1.1.3 the words are in a frame,
+`<subagent_result>` to `</subagent_result>`, under a line telling the agent they're a report and no orders. And where the
+line could say `TRUNCATED`, it can also say `INCOMPLETE` or `SCHEMA INVALID` (`src/features/chat/wake.ts`).
 
 **Once Hermes has summarized the chat**, it saves the messages it keeps again, under new ids but the same
 `message_uid`, and sets the rows before them aside (`active:0`, `compacted:1`). `include_compacted=true` gives
-each message once, at its newest id (before 1.1, an older copy can come too) [live, 1.0.0 to 1.1.2]. So:
+each message once, at its newest id (before 1.1, an older copy can come too) [live, 1.0.0 to 1.1.3]. So:
 
 - Undoing or asking again at an id from before is refused: `data.field` is `target_message_id` (the dashboard
   says code 4018), and `data.detail` opens with `compacted:` if only the summary still has that message. Murmur
   looks for where your message is now, and tries that (`placeNow` in `src/state/chats.ts`).
-- Undo takes back no row that's set aside, so a reply Hermes summarized the chat in the middle of leaves its first
-  steps (`shared/undone.ts`).
+- Before 1.1.3, Undo takes back no row that's set aside, so a reply Hermes summarized the chat in the middle of leaves
+  its first steps (`shared/undone.ts`).
 - The summary can be saved into the agent's last reply, with `role:"user"` so it stands where your message was, and
   that reply again after it. `finish_reason` says it's the agent's (`roleOf` in `shared/wake.ts`), and
   `absorbed_message_uids` has your message's `message_uid`.
@@ -460,7 +474,7 @@ Params:
 - `queued:true`: for a drain from a client‑side queue, see [§4](#4-interrupt-steer-queueing-and-per-session-model-or-effort).
 - `display_kind:"hidden"`: a model‑only turn.
 - `api_text`: what the agent reads in place of `text`, which is then only what you typed. For a gateway that keeps the
-  chats alone; a dashboard refuses it. [live, 1.0.0 to 1.1.2]
+  chats alone; a dashboard refuses it. [live, 1.0.0 to 1.1.3]
   - Hermes goes by `text` where it matters what you said, such as whether you asked for
     [a routine](#51-approval--live). So Murmur's notes to the agent go in `api_text`: `toSend` in `shared/projects.ts`,
     and `words` in `shared/chat-wire.ts`. What an agent starts a chat with isn't yours at all, so that goes as one.
@@ -516,7 +530,7 @@ cycle per model call.
 
 | event | payload | notes |
 |---|---|---|
-| `message.start` | `{turn_id, user_text?, user_submission_id?}` | A turn (or a queued turn) began. Since 1.1 it says what it answers ([§4.1](#41-while-a-turn-is-running--live)). [live, 1.0.0 to 1.1.2] |
+| `message.start` | `{turn_id, user_text?, user_submission_id?}` | A turn (or a queued turn) began. Since 1.1 it says what it answers ([§4.1](#41-while-a-turn-is-running--live)). [live, 1.0.0 to 1.1.3] |
 | `message.delta` | `{text, rendered?}` | Append `text`. The first delta of a segment often starts with `"\n\n"`. The server coalesces deltas into batches every 33 ms, so you may get several frames in the same tick. [live] |
 | `message.complete` | `{text, usage, status:"complete"\|"error"\|"interrupted", reasoning?, persisted_turn?, error?, recoverable?, error_surface?, warning?, partial?, billing?}` | **Authoritative final text, trimmed.** Replace the streamed buffer with it. In 2 of 2 checks it equalled the concatenated deltas, trimmed. [live] |
 | `message.interim` | `{text, already_streamed}` | Interim commentary sealed as its own segment, next to tool calls. [source; not observed] |
@@ -606,7 +620,7 @@ Murmur gives the words back on a Stop, so it keeps its own "send next" queue cli
 
 **Several messages can wait for the same reply to end**, from two devices, say. Hermes then answers them as one and
 saves them as one, with a blank line between. (1.0's gateway gives each a turn of its own.) How it says so depends on
-who keeps the chat [live, 1.0.0 to 1.1.2]:
+who keeps the chat [live, 1.0.0 to 1.1.3]:
 
 | | The dashboard | The gateway |
 |---|---|---|
@@ -656,11 +670,11 @@ Details:
 - A model switch is session‑scoped. To name a provider, use `"<model> --provider <slug>"`, the `/model`
   syntax [source]. If `confirm_required:true`, re‑send with `confirm_expensive_model:true`. A switch made
   while a turn runs is stashed and applies at the next turn (`deferred:true`).
-- **Gotcha: a dashboard that keeps the chats drops a model or an effort set while it's building the chat's agent**
+- **Gotcha: before 1.1.3, a dashboard that keeps the chats drops a model or an effort set while it's building the chat's agent**
   (from 50 ms after `session.create` to the first `session.info`, [§1.5](#15-rpc-timing--live--source)), and
   answers as if it took it. Name them in `session.create`, or set them once `process.list {session_id}` answers:
   it waits for the agent, up to 30 s. A chat opened with `lazy:true` has none until it's needed, so there they
-  can be set at once [live, 1.0.0 to 1.1.2].
+  can be set at once [live].
 - `config.set model` **without** `session_id` fails with error `4001` by design.
 - **Gotcha: a model switch resets reasoning effort to the profile default.** Observed: `high` → `medium`
   after switching `gpt-6-luna` → `gpt-6-sol`. Set the model first, then the effort.
@@ -735,7 +749,7 @@ The agent then continues the turn and explains the outcome.
 - A gateway that keeps the chats doesn't ask in a turn you sent while you still have the chat open, and when it asks
   it sends no keys. A group's request has none on either kind. Hermes 1.0 never asks.
 
-**A change to a guarded file** (SSH's, a shell's startup files, what an agent goes by) asks with the change in it [live, 1.1.2]:
+**A change to a guarded file** (SSH's, a shell's startup files, what an agent goes by) asks with the change in it [live, 1.1.2 and 1.1.3]:
 
 ```json
 "command":"patch (replace) /opt/data/home/.ssh/config\n@@ -3 +3 @@\n-  User sam\n+  User admin","pattern_key":"ssh_config_write","pattern_keys":["ssh_config_write"],
@@ -754,6 +768,12 @@ The agent then continues the turn and explains the outcome.
   text follows a line that says why. `(no change)` comes without one too.
 - `approval.pending` leaves `file_diff` out. The request itself, `session.resume`'s `prompts` and a group's request have it.
 - `shared/write-approval.ts` reads all of it.
+
+**A question that isn't about a command** comes as one all the same, with something else in `command`. Since 1.1.3 a
+gateway that keeps the chats sends a `title` with it, and `approval_kind:"spend"` where a yes costs money [source]: a
+paid video asks with `"command":"<video_generate> (start a paid video)"` and its price in `description`, and takes `once`
+or `deny` alone. For anything in `<` and `>` like that, `shared/approval-text.ts` says the agent needs your OK, and shows
+the `description`.
 
 **A routine** the agent wants to keep, since 1.1, and one Hermes offers by itself, since 1.1.2 [live]:
 
@@ -955,7 +975,7 @@ history:   GET /hermes/api/sessions/{storedId}/messages?profile=…&order=latest
 
 ---
 
-## What a reply can have drawn in it (checked on 1.0.0, 1.1.1 and 1.1.2)
+## What a reply can have drawn in it (checked on 1.0.0, 1.1.1, 1.1.2 and 1.1.3)
 
 A reply can ask for something to be drawn in it: `::name{key="value"}`, wherever a word can start, outside code.
 Hermes tells the agent about its own, `::preview{file="…"}` (a page as a live widget), and that plugins can add more,
@@ -979,7 +999,7 @@ A plugin whose card is a page already needs none of this: placed with `::preview
 
 ---
 
-## Which project a chat is in (checked on 1.0.8, 1.1.1 and 1.1.2)
+## Which project a chat is in (checked on 1.0.8, 1.1.1, 1.1.2 and 1.1.3)
 
 A chat's row has a `project_id` and a `cwd`, and `projects.tree` goes by both. It's in the project it was put in, or in
 none if it was taken out of one (`project_id: ""`). A chat that never was either (`null`) is in the innermost project

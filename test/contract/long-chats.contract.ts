@@ -69,6 +69,8 @@ async function longChat(agent: string, tokens: number) {
  */
 async function toolResultsAfterALongChat(agent: string) {
   const { runtime } = await newChat(socket, agent)
+  // (Hermes keeps how a chat began as it was, since 1.1.3 with its steps' results.)
+  await turn(socket, runtime, 'Hello [[say: Hi]]', agent)
   await turn(socket, runtime, `Count [[tool: terminal {"command":"seq -f 'line %020g' 1 1800"}]]`, agent)
   // Out of the last twenty messages, which are always sent whole.
   for (let n = 1; n <= 11; n++) await turn(socket, runtime, `Next ${n} [[say: Ok ${n}]]`, agent)

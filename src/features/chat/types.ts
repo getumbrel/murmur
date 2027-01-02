@@ -80,6 +80,8 @@ export type ChatItem =
       reactions?: Reaction[]
       /** The agent wrote this itself, to start the chat from another one: that chat, whose it is (shared/projects.ts), and all it was told, for Try again. */
       started?: { agent: string; chat: string; whole: string }
+      /** Hermes wrote this, to open a routine's run (shared/routines.ts): what the agent was told, never yours to read. */
+      brief?: boolean
       /** How much of its project the agent was told with this (shared/projects.ts). */
       knows?: Told
     }
